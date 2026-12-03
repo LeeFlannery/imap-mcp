@@ -4,6 +4,7 @@ mailboxes and exposes list/get/search tools to an MCP client."""
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 
 from mcp.server.mcpserver import MCPServer
 
@@ -13,10 +14,29 @@ from . import audit, imap
 mcp = MCPServer("imap-mcp", version="0.1.0")
 
 
+def _audited[T](tool: str, args: dict, call: Callable[[], T]) -> T:
+    """Run a tool body and write its audit line, also when it raises."""
+    try:
+        result = call()
+    except Exception as e:
+        audit.record(tool, args, {"error": f"{type(e).__name__}: {e}"})
+        raise
+    audit.record(tool, args, result)
+    return result
+
+
 def _parse_since(since: str | None) -> dt.date | None:
     if not since:
         return None
     return dt.date.fromisoformat(since)  # raises ValueError on bad input
+
+
+def _enabled(account: str) -> acct.Account:
+    """The named account, refusing disabled ones."""
+    a = acct.get_account(account)
+    if not a.enabled:
+        raise PermissionError(f"account {account!r} is disabled")
+    return a
 
 
 def _targets(account: str | None) -> list[acct.Account]:
@@ -56,9 +76,9 @@ def list_folders(account: str) -> list[str]:
 
     Use the names as `folder` in list_emails, search_emails, and get_email.
     """
-    folders = imap.list_folders(acct.get_account(account))
-    audit.record("list_folders", {"account": account}, folders)
-    return folders
+    return _audited(
+        "list_folders", {"account": account}, lambda: imap.list_folders(_enabled(account))
+    )
 
 
 @mcp.tool()
@@ -77,21 +97,24 @@ def list_emails(
     unread_only: only unseen messages.
     limit: max rows (per account when merging).
     """
-    since_d = _parse_since(since)
-    rows: list[dict] = []
-    for a in _targets(account):
-        try:
-            rows.extend(
-                imap.fetch_rows(
-                    a, folder=folder, since=since_d, unread_only=unread_only, limit=limit
+
+    def run() -> list[dict]:
+        since_d = _parse_since(since)
+        rows: list[dict] = []
+        for a in _targets(account):
+            try:
+                rows.extend(
+                    imap.fetch_rows(
+                        a, folder=folder, since=since_d, unread_only=unread_only, limit=limit
+                    )
                 )
-            )
-        except Exception as e:  # noqa: BLE001 -- per-account fail-safe
-            rows.append({"account": a.key, "error": f"{type(e).__name__}: {e}"})
-    rows.sort(key=imap.date_key, reverse=True)
+            except Exception as e:  # noqa: BLE001 -- per-account fail-safe
+                rows.append({"account": a.key, "error": f"{type(e).__name__}: {e}"})
+        rows.sort(key=imap.date_key, reverse=True)
+        return rows
+
     args = {"account": account, "folder": folder, "since": since, "unread_only": unread_only}
-    audit.record("list_emails", args | {"limit": limit}, rows)
-    return rows
+    return _audited("list_emails", args | {"limit": limit}, run)
 
 
 @mcp.tool()
@@ -110,32 +133,45 @@ def search_emails(
     since: ISO date (YYYY-MM-DD) lower bound, optional.
     limit: max rows (per account when merging).
     """
-    since_d = _parse_since(since)
-    rows: list[dict] = []
-    for a in _targets(account):
-        try:
-            rows.extend(imap.fetch_rows(a, folder=folder, query=query, since=since_d, limit=limit))
-        except Exception as e:  # noqa: BLE001
-            rows.append({"account": a.key, "error": f"{type(e).__name__}: {e}"})
-    rows.sort(key=imap.date_key, reverse=True)
+
+    def run() -> list[dict]:
+        since_d = _parse_since(since)
+        rows: list[dict] = []
+        for a in _targets(account):
+            try:
+                rows.extend(
+                    imap.fetch_rows(a, folder=folder, query=query, since=since_d, limit=limit)
+                )
+            except Exception as e:  # noqa: BLE001
+                rows.append({"account": a.key, "error": f"{type(e).__name__}: {e}"})
+        rows.sort(key=imap.date_key, reverse=True)
+        return rows
+
     args = {"query": query, "account": account, "folder": folder, "since": since}
-    audit.record("search_emails", args | {"limit": limit}, rows)
-    return rows
+    return _audited("search_emails", args | {"limit": limit}, run)
 
 
 @mcp.tool()
-def get_email(account: str, id: str, folder: str = "INBOX") -> dict:
-    """Fetch one full email (plain-text body preferred) by account + message id.
+def get_email(account: str, id: str, folder: str) -> dict:
+    """Fetch one full email (plain-text body preferred) by account, folder and id.
 
-    id and folder are the values returned in list_emails/search_emails rows
-    (IMAP UIDs are per folder). Reading does not mark the message as read.
+    Pass the id AND folder from the same list_emails/search_emails row: IMAP
+    UIDs are per folder, so an id from one folder means a different message in
+    another. Reading does not mark the message as read.
     """
-    a = acct.get_account(account)
-    msg = imap.fetch_one(a, id, folder)
-    if msg is None:
-        msg = {"account": account, "folder": folder, "id": id, "error": f"not found in {folder}"}
-    audit.record("get_email", {"account": account, "id": id, "folder": folder}, msg)
-    return msg
+
+    def run() -> dict:
+        msg = imap.fetch_one(_enabled(account), id, folder)
+        if msg is None:
+            return {
+                "account": account,
+                "folder": folder,
+                "id": id,
+                "error": f"not found in {folder}",
+            }
+        return msg
+
+    return _audited("get_email", {"account": account, "id": id, "folder": folder}, run)
 
 
 def main() -> None:

@@ -21,7 +21,11 @@ class FakeFolders:
         return ("OK", [])
 
     def list(self):
-        return [SimpleNamespace(name=n, flags=f) for n, f in FakeMailBox.folders]
+        # (name, flags) or (name, flags, delim); delim defaults to "/"
+        return [
+            SimpleNamespace(name=f[0], flags=f[1], delim=f[2] if len(f) > 2 else "/")
+            for f in FakeMailBox.folders
+        ]
 
 
 class FakeMailBox:
@@ -259,7 +263,7 @@ def test_fetch_rows_all_folders_merges_newest_first(config, monkeypatch):
     assert rows[0]["snippet"] == "line one line two"
 
 
-def test_fetch_rows_all_folders_skips_virtual_and_spam(config, monkeypatch):
+def test_fetch_rows_all_folders_skips_virtual_spam_and_trash(config, monkeypatch):
     monkeypatch.setenv("ALPHA_PW", "pw")
     FakeMailBox.folders = [
         ("INBOX", ()),
@@ -271,8 +275,43 @@ def test_fetch_rows_all_folders_skips_virtual_and_spam(config, monkeypatch):
     ]
     imap.fetch_rows(accounts.get_account("alpha"), folder=None)
     picked = [f for f, _ in FakeMailBox.instances[-1].folder.selected]
-    assert "INBOX" in picked and "Trash" in picked
-    assert not {"[Gmail]/All Mail", "[Gmail]/Starred", "[Gmail]/Important", "Spam"} & set(picked)
+    assert picked == ["INBOX"]
+
+
+def test_fetch_rows_all_folders_skips_trash_by_name_without_flags(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [
+        ("INBOX", (), "."),
+        ("INBOX.Trash", (), "."),
+        ("INBOX.Spam", (), "."),
+        ("Junk", ()),
+        ("Archive/TRASH", ()),
+        ("Trash talk", ()),  # only an exact last segment counts
+        ("Projects.Junkyard", (), "."),
+    ]
+    imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+    picked = [f for f, _ in FakeMailBox.instances[-1].folder.selected]
+    assert picked == ["INBOX", "Trash talk", "Projects.Junkyard"]
+
+
+@pytest.mark.parametrize(
+    "name, delim, leaf",
+    [
+        ("INBOX.Trash", ".", "trash"),
+        ("[Gmail]/Spam", "/", "spam"),
+        ("Deleted Items", "/", "deleted items"),
+        ("MANILA", "NIL", "manila"),  # flat hierarchy: imap-tools reports "NIL"
+        ("Trash", None, "trash"),
+    ],
+)
+def test_leaf(name, delim, leaf):
+    assert imap._leaf(name, delim) == leaf
+
+
+def test_list_folders_still_shows_trash(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [("INBOX", ()), ("Trash", ("\\Trash",)), ("Spam", ())]
+    assert imap.list_folders(accounts.get_account("alpha")) == ["INBOX", "Trash", "Spam"]
 
 
 def test_fetch_rows_all_folders_drops_duplicate_message_ids(config, monkeypatch):
@@ -284,6 +323,22 @@ def test_fetch_rows_all_folders_drops_duplicate_message_ids(config, monkeypatch)
     }
     rows = imap.fetch_rows(accounts.get_account("alpha"), folder=None)
     assert [(r["folder"], r["id"]) for r in rows] == [("INBOX", "1"), ("Archive", "5")]
+
+
+def test_fetch_rows_duplicate_keeps_inbox_copy_whatever_folder_order(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [("Archive", ()), ("Sent", ()), ("INBOX", ())]
+    FakeMailBox.messages = {
+        "Archive": [msg_on("9", 2, mid="<same@x>")],
+        "Sent": [msg_on("3", 3)],
+        "INBOX": [msg_on("1", 2, mid="<same@x>"), msg_on("4", 1)],
+    }
+    rows = imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+    assert [(r["folder"], r["id"]) for r in rows] == [
+        ("Sent", "3"),
+        ("INBOX", "1"),
+        ("INBOX", "4"),
+    ]
 
 
 def test_fetch_rows_folder_failure_is_isolated(config, monkeypatch):
@@ -332,4 +387,4 @@ def test_fetch_one_full_message(config, monkeypatch):
 def test_fetch_one_not_found(config, monkeypatch):
     monkeypatch.setenv("ALPHA_PW", "pw")
     FakeMailBox.messages = []
-    assert imap.fetch_one(accounts.get_account("alpha"), "42") is None
+    assert imap.fetch_one(accounts.get_account("alpha"), "42", "INBOX") is None

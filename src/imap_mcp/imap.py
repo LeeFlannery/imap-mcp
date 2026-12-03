@@ -21,8 +21,20 @@ from .accounts import Account
 _UNSELECTABLE = {"\\noselect", "\\nonexistent"}
 
 # Skipped when searching all folders: virtual folders that repeat messages from
-# elsewhere (Gmail All Mail, Starred, Important) and spam.
-_SKIP_IN_ALL = {"\\all", "\\flagged", "\\important", "\\junk"}
+# elsewhere (Gmail All Mail, Starred, Important), spam and trash.
+_SKIP_IN_ALL = {"\\all", "\\flagged", "\\important", "\\junk", "\\trash"}
+
+# Also skipped by name (last path segment, lowercase), which covers servers
+# without SPECIAL-USE flags.
+_SKIP_NAMES_IN_ALL = {
+    "trash",
+    "spam",
+    "junk",
+    "junk email",
+    "junk e-mail",
+    "deleted items",
+    "deleted messages",
+}
 
 _EPOCH = dt.datetime.min.replace(tzinfo=dt.UTC)
 
@@ -48,13 +60,24 @@ def open_box(account: Account, folder: str | None = "INBOX") -> Iterator[MailBox
             box.logout()
 
 
-def _folders(box: MailBox, skip: set[str] = frozenset()) -> list[str]:
-    """Selectable folder names, without duplicates, minus folders flagged in `skip`."""
+def _leaf(name: str, delim: str | None) -> str:
+    """Last path segment of a folder name, lowercase. imap-tools reports a
+    flat hierarchy's delimiter as the string "NIL"."""
+    flat = not delim or delim.upper() == "NIL"
+    return (name if flat else name.rsplit(delim, 1)[-1]).lower()
+
+
+def _folders(
+    box: MailBox, skip: set[str] = frozenset(), skip_names: set[str] = frozenset()
+) -> list[str]:
+    """Selectable folder names, without duplicates, minus folders flagged in
+    `skip` or whose last path segment is in `skip_names`."""
     names = []
     for f in box.folder.list():
         flags = {fl.lower() for fl in f.flags}
-        if not flags & (_UNSELECTABLE | skip):
-            names.append(f.name)
+        if flags & (_UNSELECTABLE | skip) or _leaf(f.name, f.delim) in skip_names:
+            continue
+        names.append(f.name)
     return list(dict.fromkeys(names))
 
 
@@ -141,8 +164,13 @@ def _fill_snippets(box: MailBox, rows: list[dict]) -> None:
                 r["snippet"] = snippets.get(r["id"], "")
 
 
+def _inbox_first(r: dict) -> int:
+    return 0 if r["folder"].upper() == "INBOX" else 1
+
+
 def _dedupe(rows: list[dict]) -> list[dict]:
-    """Drop repeats of the same message (same Message-ID) from other folders."""
+    """Drop repeats of the same message (same Message-ID) from other folders;
+    the first row wins."""
     seen: set[str] = set()
     out = []
     for r in rows:
@@ -177,20 +205,23 @@ def fetch_rows(
             return _fetch_folder(box, account.key, folder, crit, limit)
         rows: list[dict] = []
         errors: list[dict] = []
-        for name in _folders(box, skip=_SKIP_IN_ALL):
+        for name in _folders(box, skip=_SKIP_IN_ALL, skip_names=_SKIP_NAMES_IN_ALL):
             try:
                 rows.extend(_fetch_folder(box, account.key, name, crit, limit, headers_only=True))
             except Exception as e:  # noqa: BLE001 -- per-folder fail-safe
                 errors.append(
                     {"account": account.key, "folder": name, "error": f"{type(e).__name__}: {e}"}
                 )
+        # Keep the INBOX copy of a duplicate, then order by date (both sorts are stable).
+        rows.sort(key=_inbox_first)
+        rows = _dedupe(rows)
         rows.sort(key=date_key, reverse=True)
-        rows = _dedupe(rows)[:limit]
+        rows = rows[:limit]
         _fill_snippets(box, rows)
     return rows + errors
 
 
-def fetch_one(account: Account, uid: str, folder: str = "INBOX") -> dict | None:
+def fetch_one(account: Account, uid: str, folder: str) -> dict | None:
     """Full message by UID in `folder`. Returns None if not found."""
     with open_box(account, folder=folder) as box:
         msgs = list(box.fetch(AND(uid=uid), mark_seen=False, bulk=False))

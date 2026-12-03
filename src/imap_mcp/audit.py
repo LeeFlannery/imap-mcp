@@ -1,8 +1,10 @@
 """Optional audit log of what the MCP client read.
 
 When IMAP_MCP_AUDIT_LOG names a file, every mail tool call appends one JSON
-line: time, tool, arguments, and the messages it returned (account, folder, id,
-sender, subject, date). Message bodies and snippets are never logged.
+line: time, tool, arguments (including search queries), and the messages it
+returned (account, folder, id, sender, subject, date), or the error of a failed
+call. Message bodies and snippets are never logged. The file is created
+readable by its owner only (0600).
 """
 
 from __future__ import annotations
@@ -14,6 +16,10 @@ from contextlib import suppress
 from pathlib import Path
 
 _FIELDS = ("account", "folder", "id", "from", "subject", "date", "error")
+
+
+def _owner_only(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
 
 
 def record(tool: str, args: dict, result: object) -> None:
@@ -29,5 +35,8 @@ def record(tool: str, args: dict, result: object) -> None:
         "messages": [{k: r[k] for k in _FIELDS if k in r} for r in rows if isinstance(r, dict)],
     }
     # Never let a logging problem break a read.
-    with suppress(Exception), Path(path).expanduser().open("a", encoding="utf-8") as fh:
+    with (
+        suppress(Exception),
+        open(Path(path).expanduser(), "a", encoding="utf-8", opener=_owner_only) as fh,
+    ):
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
