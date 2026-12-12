@@ -137,9 +137,12 @@ enabled accounts into one timeline.
 
 **`search_emails(query, account?, folder?, since?, limit?)`** free-text search
 over sender, subject, and body. Searches every folder unless you name one, and
-every account unless you name one. The all-folders search skips spam, trash
-and virtual folders that repeat mail from elsewhere (Gmail All Mail, Starred,
-Important), by their special-use flags and, for servers without those flags,
+every account unless you name one. On accounts with an "all mail" folder
+(Gmail's All Mail, or any folder flagged `\All`), that folder alone is
+searched: it already holds everything except spam and trash, including
+archived mail that is in no other folder. Elsewhere the all-folders search
+skips spam, trash and virtual folders that repeat mail from elsewhere
+(Starred, Important), by their special-use flags and, for servers without those flags,
 by a last path segment named Trash, Spam, Junk, Junk Email, Deleted Items, ...
 (so `Clients/Spam` is skipped too). It drops duplicates by Message-ID, keeping
 the INBOX copy, and fetches bodies only for the rows it returns.
@@ -189,7 +192,7 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-60 tests, no network: the IMAP layer is faked. The suite locks in the
+62 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
