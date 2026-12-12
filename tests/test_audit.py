@@ -84,7 +84,7 @@ def test_save_attachment_is_audited_without_contents(config, tmp_path, monkeypat
         "save_attachment",
         lambda *a: {"filename": "f.pdf", "path": "/x/f.pdf", "size": 3, "payload": "secret"},
     )
-    server.save_attachment("alpha", "42", 0)
+    server.save_attachment("alpha", "42", 0, "INBOX")
     entry = json.loads(log.read_text(encoding="utf-8"))
     assert entry["tool"] == "save_attachment"
     assert entry["messages"][0]["filename"] == "f.pdf"

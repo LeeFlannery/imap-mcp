@@ -159,11 +159,12 @@ id from one folder means a different message in another. Plain-text body is
 preferred over HTML, plus an `attachments` list (index, filename, content type, size).
 Reading it does not mark it read.
 
-**`save_attachment(account, id, index, folder?)`** saves one attachment (by its
-`index` from `get_email`) into `IMAP_MCP_ATTACHMENT_DIR` (use an absolute path)
-and returns the file
-path, so the client can read it with its own file tools (PDFs, images, ...).
-Disabled unless that variable is set. Files land only in that directory, with a
+**`save_attachment(account, id, index, folder)`** saves one attachment (by its
+`index` from `get_email`, with the same `id` and `folder`) into
+`IMAP_MCP_ATTACHMENT_DIR` (an absolute path; `~` is expanded) and returns the
+file path, so the client can read it with its own file tools (PDFs, images,
+...). Disabled unless that variable is set. Attachments larger than
+`IMAP_MCP_ATTACHMENT_MAX_MB` (default 25) are refused and nothing is written. Files land only in that directory, with a
 cleaned name prefixed by account, folder, id and index; nothing is opened or
 executed.
 
@@ -199,7 +200,7 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-60 tests, no network: the IMAP layer is faked. The suite locks in the
+98 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.

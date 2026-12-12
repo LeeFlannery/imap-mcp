@@ -266,10 +266,16 @@ def safe_filename(name: str | None, max_len: int = 120) -> str:
 
 
 def save_attachment(
-    account: Account, uid: str, index: int, folder: str, dest_dir: Path
+    account: Account,
+    uid: str,
+    index: int,
+    folder: str,
+    dest_dir: Path,
+    max_bytes: int | None = None,
 ) -> dict | None:
     """Write attachment `index` of a message into dest_dir. Returns None if the
-    message is not found; raises IndexError for a bad index.
+    message is not found; raises IndexError for a bad index and ValueError for
+    an attachment larger than max_bytes (nothing is written then).
 
     The file name is built from account, folder, uid and index plus the cleaned
     original name, and is checked to resolve inside dest_dir. Nothing is opened
@@ -284,6 +290,12 @@ def save_attachment(
             f"message has {len(attachments)} attachment(s); index {index} is out of range"
         )
     att = attachments[index]
+    payload = att.payload
+    if max_bytes is not None and len(payload) > max_bytes:
+        raise ValueError(
+            f"attachment is {len(payload)} bytes, over the {max_bytes}-byte limit"
+            " (IMAP_MCP_ATTACHMENT_MAX_MB)"
+        )
     dest_dir = dest_dir.resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
     prefix = f"{_name_part(account.key, 40)}-{_name_part(folder, 60)}-{m.uid}-{index}"
@@ -297,7 +309,7 @@ def save_attachment(
     fd, tmp = tempfile.mkstemp(dir=dest_dir, prefix=".part-")
     try:
         with os.fdopen(fd, "wb") as fh:
-            fh.write(att.payload)
+            fh.write(payload)
         os.replace(tmp, path)
     except BaseException:
         with suppress(OSError):
@@ -310,7 +322,7 @@ def save_attachment(
         "index": index,
         "filename": att.filename,
         "content_type": att.content_type,
-        "size": len(att.payload),
+        "size": len(payload),
         "path": str(path),
     }
 

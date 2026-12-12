@@ -573,3 +573,14 @@ def test_save_attachment_replaces_symlink_instead_of_following(config, monkeypat
     assert other.read_bytes() == b"keep me"
     assert Path(out["path"]).name == "alpha-INBOX-42-0-a.pdf"
     assert not Path(out["path"]).is_symlink()
+
+
+def test_save_attachment_over_limit_writes_nothing(config, monkeypatch, tmp_path):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    dest = tmp_path / "attachments"
+    FakeMailBox.messages = [fake_msg(attachments=(att("big.pdf", b"x" * 11),))]
+    with pytest.raises(ValueError, match="11 bytes, over the 10-byte limit"):
+        imap.save_attachment(accounts.get_account("alpha"), "42", 0, "INBOX", dest, 10)
+    assert not dest.exists()
+    out = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "INBOX", dest, 11)
+    assert out["size"] == 11
