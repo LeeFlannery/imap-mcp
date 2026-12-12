@@ -21,8 +21,9 @@ from .accounts import Account
 _UNSELECTABLE = {"\\noselect", "\\nonexistent"}
 
 # Skipped when searching all folders: virtual folders that repeat messages from
-# elsewhere (Gmail All Mail, Starred, Important), spam and trash.
-_SKIP_IN_ALL = {"\\all", "\\flagged", "\\important", "\\junk", "\\trash"}
+# elsewhere (Starred, Important), spam and trash. A \All folder is never part of
+# that walk: when one exists it is searched on its own (see _search_folders).
+_SKIP_IN_ALL = {"\\flagged", "\\important", "\\junk", "\\trash"}
 
 # Also skipped by name (last path segment, lowercase), which covers servers
 # without SPECIAL-USE flags.
@@ -79,6 +80,21 @@ def _folders(
             continue
         names.append(f.name)
     return list(dict.fromkeys(names))
+
+
+def _search_folders(box: MailBox) -> list[str]:
+    """Folders searched when no folder is named.
+
+    A \\All folder (RFC 6154; Gmail's All Mail) already holds every message
+    except spam and trash, including archived mail that sits in no other
+    folder, so when the account has one it is searched on its own. Otherwise
+    every selectable folder is searched, minus spam, trash and virtual folders.
+    """
+    for f in box.folder.list():
+        flags = {fl.lower() for fl in f.flags}
+        if "\\all" in flags and not flags & _UNSELECTABLE:
+            return [f.name]
+    return _folders(box, skip=_SKIP_IN_ALL, skip_names=_SKIP_NAMES_IN_ALL)
 
 
 def list_folders(account: Account) -> list[str]:
@@ -205,7 +221,7 @@ def fetch_rows(
             return _fetch_folder(box, account.key, folder, crit, limit)
         rows: list[dict] = []
         errors: list[dict] = []
-        for name in _folders(box, skip=_SKIP_IN_ALL, skip_names=_SKIP_NAMES_IN_ALL):
+        for name in _search_folders(box):
             try:
                 rows.extend(_fetch_folder(box, account.key, name, crit, limit, headers_only=True))
             except Exception as e:  # noqa: BLE001 -- per-folder fail-safe
