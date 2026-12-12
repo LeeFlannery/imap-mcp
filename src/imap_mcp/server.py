@@ -13,6 +13,8 @@ from mcp.server.mcpserver import MCPServer
 from . import accounts as acct
 from . import audit, imap
 
+DEFAULT_ATTACHMENT_MAX_MB = 25
+
 mcp = MCPServer("imap-mcp", version="0.1.0")
 
 
@@ -178,15 +180,25 @@ def get_email(account: str, id: str, folder: str) -> dict:
     return _audited("get_email", {"account": account, "id": id, "folder": folder}, run)
 
 
+def _attachment_limit() -> int:
+    """Largest attachment save_attachment writes, in bytes (IMAP_MCP_ATTACHMENT_MAX_MB)."""
+    raw = os.environ.get("IMAP_MCP_ATTACHMENT_MAX_MB") or str(DEFAULT_ATTACHMENT_MAX_MB)
+    mb = float(raw)  # raises ValueError on bad input
+    if mb <= 0:
+        raise ValueError(f"IMAP_MCP_ATTACHMENT_MAX_MB must be positive, got {raw!r}")
+    return int(mb * 1024 * 1024)
+
+
 @mcp.tool()
-def save_attachment(account: str, id: str, index: int, folder: str = "INBOX") -> dict:
+def save_attachment(account: str, id: str, index: int, folder: str) -> dict:
     """Save one attachment of an email to the local attachment directory.
 
-    id, folder: as returned in list_emails/search_emails rows. index: the
-    attachment's index from get_email's "attachments" list. Returns the saved
-    file's path; read it with your own file tools. Only works when
-    IMAP_MCP_ATTACHMENT_DIR is set. Nothing is opened or executed, and the
-    mailbox is not changed.
+    Pass the id AND folder from the same list_emails/search_emails row (IMAP
+    UIDs are per folder). index: the attachment's index from get_email's
+    "attachments" list. Returns the saved file's path; read it with your own
+    file tools. Only works when IMAP_MCP_ATTACHMENT_DIR is set; attachments
+    over IMAP_MCP_ATTACHMENT_MAX_MB (default 25) are refused. Nothing is opened
+    or executed, and the mailbox is not changed.
     """
     args = {"account": account, "id": id, "index": index, "folder": folder}
     dest = os.environ.get("IMAP_MCP_ATTACHMENT_DIR")
@@ -194,8 +206,11 @@ def save_attachment(account: str, id: str, index: int, folder: str = "INBOX") ->
         out = {"error": "attachment saving is disabled (IMAP_MCP_ATTACHMENT_DIR is not set)"}
     else:
         try:
+            dest_dir = Path(dest).expanduser()
+            if not dest_dir.is_absolute():
+                raise ValueError(f"IMAP_MCP_ATTACHMENT_DIR must be an absolute path, got {dest!r}")
             a = _enabled(account)
-            out = imap.save_attachment(a, id, index, folder, Path(dest).expanduser())
+            out = imap.save_attachment(a, id, index, folder, dest_dir, _attachment_limit())
             if out is None:
                 out = {"error": f"not found in {folder}"}
         except Exception as e:  # noqa: BLE001 -- report and audit every failure
