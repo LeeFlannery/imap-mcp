@@ -32,9 +32,11 @@ describe pull requests that are still open; update them when each one merges.
   in `pyproject.toml` always has a section here. ([#8])
 - README: how to run a specific release with `uvx`, the version rules, and a
   few things to ask. ([#8])
-- *Pending:* `get_email` returns an `attachments` list, and a new
-  `save_attachment` tool writes one attachment into the opt-in
-  `IMAP_MCP_ATTACHMENT_DIR`. ([#4])
+- `get_email` returns an `attachments` list (index, filename, content type,
+  size), and a new `save_attachment(account, id, index, folder)` tool writes
+  one attachment into the opt-in `IMAP_MCP_ATTACHMENT_DIR` (an absolute path)
+  and returns where it landed. Attachments over `IMAP_MCP_ATTACHMENT_MAX_MB`
+  (default 25) are refused, and every save is audited. ([#4])
 - *Pending:* `list_emails` and `search_emails` rows carry `has_attachments`
   and `attachments` metadata, read from `BODYSTRUCTURE` without downloading
   any attachment. ([#5])

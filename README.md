@@ -206,9 +206,12 @@ enabled accounts into one timeline.
 
 **`search_emails(query, account?, folder?, since?, limit?)`** free-text search
 over sender, subject, and body. Searches every folder unless you name one, and
-every account unless you name one. The all-folders search skips spam, trash
-and virtual folders that repeat mail from elsewhere (Gmail All Mail, Starred,
-Important), by their special-use flags and, for servers without those flags,
+every account unless you name one. On accounts with an "all mail" folder
+(Gmail's All Mail, or any folder flagged `\All`), that folder alone is
+searched: it already holds everything except spam and trash, including
+archived mail that is in no other folder. Elsewhere the all-folders search
+skips spam, trash and virtual folders that repeat mail from elsewhere
+(Starred, Important), by their special-use flags and, for servers without those flags,
 by a last path segment named Trash, Spam, Junk, Junk Email, Deleted Items, ...
 (so `Clients/Spam` is skipped too). It drops duplicates by Message-ID, keeping
 the INBOX copy, and fetches bodies only for the rows it returns.
@@ -225,7 +228,17 @@ Both return compact rows:
 **`get_email(account, id, folder)`** one full message by the `id` and
 `folder` from the same row. Both are required: IMAP UIDs are per folder, so an
 id from one folder means a different message in another. Plain-text body is
-preferred over HTML. Reading it does not mark it read.
+preferred over HTML, plus an `attachments` list (index, filename, content type, size).
+Reading it does not mark it read.
+
+**`save_attachment(account, id, index, folder)`** saves one attachment (by its
+`index` from `get_email`, with the same `id` and `folder`) into
+`IMAP_MCP_ATTACHMENT_DIR` (an absolute path; `~` is expanded) and returns the
+file path, so the client can read it with its own file tools (PDFs, images,
+...). Disabled unless that variable is set. Attachments larger than
+`IMAP_MCP_ATTACHMENT_MAX_MB` (default 25) are refused and nothing is written. Files land only in that directory, with a
+cleaned name prefixed by account, folder, id and index; nothing is opened or
+executed.
 
 Dates are ISO (`YYYY-MM-DD`); `since` filters everywhere; `limit` applies per
 account when merging. If one account or folder is down, its error comes back
@@ -236,7 +249,8 @@ as a row and the others still answer.
 Set `IMAP_MCP_AUDIT_LOG` to a file path, e.g. `~/imap-mcp-audit.log`, to get
 one JSON line per mail tool call, failed calls included: time, tool, arguments
 (including search queries), and the messages returned (account, folder, id,
-sender, subject, date) or the error. Bodies and snippets are never logged.
+sender, subject, date; for saved attachments the file name and path) or the
+error. Bodies, snippets and attachment contents are never logged.
 `~` is expanded; a relative path resolves against the server's working
 directory, which depends on the MCP client. The file is created readable by
 its owner only (mode 0600 on POSIX). Unset, nothing is written.
@@ -261,7 +275,7 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-60 tests, no network: the IMAP layer is faked. The suite locks in the
+100 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
