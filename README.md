@@ -1,5 +1,10 @@
 # imap-mcp
 
+[![Latest release](https://img.shields.io/github/v/release/LeeFlannery/imap-mcp?sort=semver)](https://github.com/LeeFlannery/imap-mcp/releases/latest)
+[![CI](https://github.com/LeeFlannery/imap-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/LeeFlannery/imap-mcp/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 All your mailboxes, one MCP server, read-only.
 
 Point it at any number of IMAP accounts (Gmail, Fastmail, iCloud, Migadu,
@@ -17,6 +22,19 @@ before it.
 **No secrets on disk.** The config file names an environment variable per
 account; passwords only ever exist in the server process environment. Bring
 your own secret manager, or just export a variable.
+
+## Things to ask it
+
+Once it's registered, just talk to your client like you'd talk to someone who
+can see your mail but isn't allowed to touch it:
+
+- "What's unread across all my accounts since Monday?"
+- "Find the Hetzner invoice from July and tell me the total."
+- "Did I ever answer Sam about the lease?" (it searches Sent too)
+- "Which newsletters showed up this week, and which can I skip?"
+
+It reads, it summarizes, it finds. It will never archive, delete, reply, or
+quietly mark something as read behind your back.
 
 ## Why IMAP
 
@@ -119,6 +137,57 @@ export them in the environment the client launches from, or wrap the command
 in your secret injector, e.g. `"command": "op"`,
 `"args": ["run", "--env-file=/path/to/op.env", "--", "uv", "run", ...]`.
 
+## Versions and releases
+
+Every release is a git tag with a [GitHub Release](https://github.com/LeeFlannery/imap-mcp/releases) page:
+what changed, who to thank, and a wheel if you want one. The whole story,
+release by release, is in [CHANGELOG.md](CHANGELOG.md).
+
+Version numbers follow [semver](https://semver.org) with the usual 0.x rule:
+until 1.0, a **minor** bump (0.2.0 to 0.3.0) may change a tool's arguments or
+output, and a **patch** bump (0.2.0 to 0.2.1) only fixes bugs. Before you jump
+a minor version, read that release's **Breaking** heading. It's short, and it
+will save you a confused afternoon.
+
+### Run a specific version
+
+No clone needed. [uvx](https://docs.astral.sh/uv/guides/tools/) installs a
+tagged release into a cached, throwaway environment and runs it:
+
+```sh
+uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.1.0 imap-mcp
+```
+
+Run this way, the server has no project folder to find `accounts.toml` in,
+so `IMAP_MCP_ACCOUNTS` must hold the **absolute** path to your config. The
+password variables still need to be set, exactly as above.
+
+Pinned in Claude Code:
+
+```sh
+claude mcp add --env IMAP_MCP_ACCOUNTS=/Users/you/.config/imap-mcp/accounts.toml \
+  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.1.0 imap-mcp
+```
+
+Or in any client's JSON config:
+
+```json
+{
+  "mcpServers": {
+    "imap": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.1.0", "imap-mcp"],
+      "env": {"IMAP_MCP_ACCOUNTS": "/Users/you/.config/imap-mcp/accounts.toml"}
+    }
+  }
+}
+```
+
+To upgrade, change the tag (the badge at the top shows the newest), skim the
+changelog, restart your client. To go back, change it back. Nothing is stored
+anywhere except your own config file, so switching versions is free. Want the
+bleeding edge instead? Use `@main`, and enjoy.
+
 ## Tools
 
 **`list_accounts()`** configured accounts with live status. Run this first;
@@ -195,7 +264,10 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
   using the account password; these providers require an app password (see
   cheat sheet).
 - **Config not found**: the server looks for `accounts.toml` next to
-  `pyproject.toml`, or wherever `IMAP_MCP_ACCOUNTS` points.
+  `pyproject.toml`, or wherever `IMAP_MCP_ACCOUNTS` points. Installed with
+  `uvx` (or any other way than running from a clone), there is no
+  `pyproject.toml` to sit next to, so set `IMAP_MCP_ACCOUNTS` to an absolute
+  path.
 
 ## Development
 

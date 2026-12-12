@@ -301,3 +301,13 @@ def test_save_attachment_requires_folder():
     assert inspect.signature(server.save_attachment).parameters["folder"].default is (
         inspect.Parameter.empty
     )
+
+
+def test_server_version_matches_pyproject():
+    import tomllib
+    from pathlib import Path
+
+    from imap_mcp.server import mcp
+
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert mcp.version == pyproject["project"]["version"]
