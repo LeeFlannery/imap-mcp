@@ -1,4 +1,8 @@
 import json
+import os
+import stat
+
+import pytest
 
 from imap_mcp import audit, imap, server
 
@@ -58,7 +62,7 @@ def test_tools_write_audit_lines(config, tmp_path, monkeypatch):
     server.list_folders("alpha")
     server.list_emails(account="alpha")
     server.search_emails("invoice", account="alpha")
-    server.get_email("alpha", "7")
+    server.get_email("alpha", "7", "INBOX")
 
     lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert [e["tool"] for e in lines] == [
@@ -86,3 +90,56 @@ def test_save_attachment_is_audited_without_contents(config, tmp_path, monkeypat
     assert entry["messages"][0]["filename"] == "f.pdf"
     assert entry["messages"][0]["path"] == "/x/f.pdf"
     assert "secret" not in log.read_text(encoding="utf-8")
+
+
+def test_failed_calls_are_audited(config, tmp_path, monkeypatch):
+    log = tmp_path / "audit.log"
+    monkeypatch.setenv("IMAP_MCP_AUDIT_LOG", str(log))
+
+    def down(*a, **kw):
+        raise ConnectionRefusedError("down")
+
+    monkeypatch.setattr(imap, "fetch_one", down)
+    monkeypatch.setattr(imap, "list_folders", down)
+
+    with pytest.raises(ConnectionRefusedError):
+        server.get_email("alpha", "7", "INBOX")
+    with pytest.raises(ConnectionRefusedError):
+        server.list_folders("alpha")
+    with pytest.raises(KeyError):
+        server.list_folders("nope")
+    with pytest.raises(ValueError):
+        server.search_emails("invoice", since="July 1st")
+
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [e["tool"] for e in lines] == [
+        "get_email",
+        "list_folders",
+        "list_folders",
+        "search_emails",
+    ]
+    assert lines[0]["args"] == {"account": "alpha", "id": "7", "folder": "INBOX"}
+    assert lines[0]["messages"] == [{"error": "ConnectionRefusedError: down"}]
+    assert lines[2]["messages"][0]["error"].startswith("KeyError")
+    assert lines[3]["args"]["query"] == "invoice"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_log_is_created_owner_only(tmp_path, monkeypatch):
+    log = tmp_path / "audit.log"
+    monkeypatch.setenv("IMAP_MCP_AUDIT_LOG", str(log))
+    old = os.umask(0)  # even a permissive umask must not widen it
+    try:
+        audit.record("get_email", {}, {"id": "1"})
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+
+
+def test_log_appends(tmp_path, monkeypatch):
+    log = tmp_path / "audit.log"
+    monkeypatch.setenv("IMAP_MCP_AUDIT_LOG", str(log))
+    audit.record("get_email", {}, {"id": "1"})
+    audit.record("get_email", {}, {"id": "2"})
+    ids = [json.loads(line)["messages"][0]["id"] for line in log.read_text().splitlines()]
+    assert ids == ["1", "2"]
