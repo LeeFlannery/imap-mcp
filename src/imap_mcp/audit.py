@@ -2,8 +2,9 @@
 
 When IMAP_MCP_AUDIT_LOG names a file, every mail tool call appends one JSON
 line: time, tool, arguments (including search queries), and the messages it
-returned (account, folder, id, sender, subject, date), or the error of a failed
-call. Message bodies and snippets are never logged. The file is created
+returned (account, folder, id, sender, subject, date; for saved attachments the
+file name and path), or the error of a failed call. Message bodies, snippets
+and attachment contents are never logged. The file is created
 readable by its owner only (0600).
 """
 
@@ -15,7 +16,7 @@ import os
 from contextlib import suppress
 from pathlib import Path
 
-_FIELDS = ("account", "folder", "id", "from", "subject", "date", "error")
+_FIELDS = ("account", "folder", "id", "from", "subject", "date", "filename", "path", "error")
 
 
 def _owner_only(path: str, flags: int) -> int:
