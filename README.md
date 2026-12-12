@@ -194,6 +194,8 @@ read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get into `main`.
+
 ## License
 
 MIT
