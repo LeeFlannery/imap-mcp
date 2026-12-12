@@ -4,13 +4,14 @@ All notable changes to this project are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-While the version is below 1.0.0, a minor or patch release may still change a
-tool's arguments; such changes are listed under **Breaking**.
+While the version is below 1.0.0, a minor release (0.x.0) may break a tool's
+arguments or output, and a patch release (0.x.y) only fixes bugs. Breaking
+changes are listed under **Breaking**.
 
 ## [Unreleased]
 
-Planned as 0.1.1. Entries marked *pending* describe pull requests that are
-still open; update them when each one merges.
+Planned as 0.2.0, because it has breaking changes. Entries marked *pending*
+describe pull requests that are still open; update them when each one merges.
 
 ### Breaking
 
@@ -48,7 +49,7 @@ still open; update them when each one merges.
 
 ### Fixed
 
-- *Pending:* on Gmail, the default all-folders search found no archived mail,
+- On Gmail, the default all-folders search found no archived mail,
   because archived mail lives only in All Mail, which was skipped. When an
   account has a `\All` folder, the search now uses that folder alone. ([#7])
 
