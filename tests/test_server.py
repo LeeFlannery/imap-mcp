@@ -141,13 +141,24 @@ def test_get_email_found(config, monkeypatch):
     monkeypatch.setattr(
         imap, "fetch_one", lambda a, uid, folder: {"account": a.key, "id": uid, "folder": folder}
     )
-    assert server.get_email("alpha", "42") == {"account": "alpha", "id": "42", "folder": "INBOX"}
+    assert server.get_email("alpha", "42", "INBOX") == {
+        "account": "alpha",
+        "id": "42",
+        "folder": "INBOX",
+    }
     assert server.get_email("alpha", "42", "Sent")["folder"] == "Sent"
+
+
+def test_get_email_requires_folder():
+    import asyncio
+
+    tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
+    assert "folder" in tools["get_email"].input_schema["required"]
 
 
 def test_get_email_not_found(config, monkeypatch):
     monkeypatch.setattr(imap, "fetch_one", lambda a, uid, folder: None)
-    assert server.get_email("alpha", "42")["error"] == "not found in INBOX"
+    assert server.get_email("alpha", "42", "INBOX")["error"] == "not found in INBOX"
     assert server.get_email("alpha", "42", "Sent")["error"] == "not found in Sent"
 
 
@@ -210,7 +221,7 @@ def test_disabled_account_is_refused(config, monkeypatch, tmp_path):
     monkeypatch.setattr(imap, "list_folders", lambda *a: called.append(a))
     assert "disabled" in server.save_attachment("off", "42", 0)["error"]
     with pytest.raises(PermissionError):
-        server.get_email("off", "42")
+        server.get_email("off", "42", "INBOX")
     with pytest.raises(PermissionError):
         server.list_folders("off")
     assert called == []
@@ -219,7 +230,7 @@ def test_disabled_account_is_refused(config, monkeypatch, tmp_path):
 def test_get_email_rejects_uid_ranges(config, monkeypatch):
     monkeypatch.setattr(imap, "fetch_one", lambda *a: pytest.fail("must not fetch"))
     with pytest.raises(ValueError, match="numeric"):
-        server.get_email("alpha", "1:*")
+        server.get_email("alpha", "1:*", "INBOX")
 
 
 def test_save_attachment_os_error_is_reported_and_audited(config, monkeypatch, tmp_path):
@@ -236,3 +247,21 @@ def test_save_attachment_os_error_is_reported_and_audited(config, monkeypatch, t
     out = server.save_attachment("alpha", "42", 0)
     assert out["error"] == "FileNotFoundError: path too long"
     assert json.loads(log.read_text(encoding="utf-8"))["messages"][0]["error"] == out["error"]
+
+
+def test_disabled_account_is_refused_and_audited(config, monkeypatch, tmp_path):
+    import json
+
+    log = tmp_path / "audit.log"
+    monkeypatch.setenv("IMAP_MCP_AUDIT_LOG", str(log))
+    monkeypatch.setattr(imap, "fetch_one", lambda *a: pytest.fail("must not fetch"))
+    monkeypatch.setattr(imap, "list_folders", lambda *a: pytest.fail("must not log in"))
+    with pytest.raises(PermissionError, match="disabled"):
+        server.get_email("off", "42", "INBOX")
+    with pytest.raises(PermissionError, match="disabled"):
+        server.list_folders("off")
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [e["messages"][0]["error"] for e in lines] == [
+        "PermissionError: account 'off' is disabled",
+        "PermissionError: account 'off' is disabled",
+    ]

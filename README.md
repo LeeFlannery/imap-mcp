@@ -137,22 +137,26 @@ enabled accounts into one timeline.
 
 **`search_emails(query, account?, folder?, since?, limit?)`** free-text search
 over sender, subject, and body. Searches every folder unless you name one, and
-every account unless you name one. The all-folders search skips spam and
-virtual folders that repeat mail from elsewhere (Gmail All Mail, Starred,
-Important), drops duplicates by Message-ID, and fetches bodies only for the
-rows it returns.
+every account unless you name one. The all-folders search skips spam, trash
+and virtual folders that repeat mail from elsewhere (Gmail All Mail, Starred,
+Important), by their special-use flags and, for servers without those flags,
+by a last path segment named Trash, Spam, Junk, Junk Email, Deleted Items, ...
+(so `Clients/Spam` is skipped too). It drops duplicates by Message-ID, keeping
+the INBOX copy, and fetches bodies only for the rows it returns.
 
 Both return compact rows:
 
 ```json
-{"account": "personal", "folder": "INBOX", "id": "4711", "from": "billing@hetzner.com",
- "subject": "Invoice 2026-07", "date": "2026-07-03T09:12:44+00:00",
- "unread": true, "snippet": "Your invoice for July..."}
+{"account": "personal", "folder": "INBOX", "id": "4711",
+ "message_id": "<20260703091244.1234@hetzner.com>", "from": "billing@hetzner.com",
+ "to": ["you@example.com"], "subject": "Invoice 2026-07",
+ "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July..."}
 ```
 
-**`get_email(account, id, folder?)`** one full message by the `id` and
-`folder` from a row (IMAP UIDs are per folder), with plain-text body preferred
-over HTML, plus an `attachments` list (index, filename, content type, size).
+**`get_email(account, id, folder)`** one full message by the `id` and
+`folder` from the same row. Both are required: IMAP UIDs are per folder, so an
+id from one folder means a different message in another. Plain-text body is
+preferred over HTML, plus an `attachments` list (index, filename, content type, size).
 Reading it does not mark it read.
 
 **`save_attachment(account, id, index, folder?)`** saves one attachment (by its
@@ -169,12 +173,14 @@ as a row and the others still answer.
 
 ## Audit log
 
-Set `IMAP_MCP_AUDIT_LOG` to an absolute path (the server's working directory
-depends on the MCP client), e.g. `/home/you/imap-mcp-audit.log`, to get one JSON line per mail tool
-call: time, tool, arguments, and the messages returned (account, folder, id,
-sender, subject, date; for saved attachments the file name and path). Bodies,
-snippets and attachment contents are never logged. Unset, nothing
-is written.
+Set `IMAP_MCP_AUDIT_LOG` to a file path, e.g. `~/imap-mcp-audit.log`, to get
+one JSON line per mail tool call, failed calls included: time, tool, arguments
+(including search queries), and the messages returned (account, folder, id,
+sender, subject, date; for saved attachments the file name and path) or the
+error. Bodies, snippets and attachment contents are never logged.
+`~` is expanded; a relative path resolves against the server's working
+directory, which depends on the MCP client. The file is created readable by
+its owner only (mode 0600 on POSIX). Unset, nothing is written.
 
 ## Troubleshooting
 
@@ -193,7 +199,7 @@ is written.
 uv run pytest
 ```
 
-81 tests, no network: the IMAP layer is faked. The suite locks in the
+60 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
