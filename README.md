@@ -1,5 +1,10 @@
 # imap-mcp
 
+[![Latest release](https://img.shields.io/github/v/release/LeeFlannery/imap-mcp?sort=semver)](https://github.com/LeeFlannery/imap-mcp/releases/latest)
+[![CI](https://github.com/LeeFlannery/imap-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/LeeFlannery/imap-mcp/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 All your mailboxes, one MCP server, read-only.
 
 Point it at any number of IMAP accounts (Gmail, Fastmail, iCloud, Migadu,
@@ -9,12 +14,27 @@ all my accounts?" or "find the invoice from Hetzner" and get answers that span
 providers, not one inbox at a time.
 
 **Strictly read-only.** No send, no delete, no flag changes, no folder moves.
-Every fetch uses `BODY.PEEK`, so reading a message never marks it as read.
-Your mailboxes look exactly the same after a session as before it.
+Every folder is opened with `EXAMINE` (read-only select), so the server itself
+refuses changes, and every fetch uses `BODY.PEEK`, so reading a message never
+marks it as read. Your mailboxes look exactly the same after a session as
+before it.
 
 **No secrets on disk.** The config file names an environment variable per
 account; passwords only ever exist in the server process environment. Bring
 your own secret manager, or just export a variable.
+
+## Things to ask it
+
+Once it's registered, just talk to your client like you'd talk to someone who
+can see your mail but isn't allowed to touch it:
+
+- "What's unread across all my accounts since Monday?"
+- "Find the Hetzner invoice from July and tell me the total."
+- "Did I ever answer Sam about the lease?" (it searches Sent too)
+- "Which newsletters showed up this week, and which can I skip?"
+
+It reads, it summarizes, it finds. It will never archive, delete, reply, or
+quietly mark something as read behind your back.
 
 ## Why IMAP
 
@@ -117,6 +137,57 @@ export them in the environment the client launches from, or wrap the command
 in your secret injector, e.g. `"command": "op"`,
 `"args": ["run", "--env-file=/path/to/op.env", "--", "uv", "run", ...]`.
 
+## Versions and releases
+
+Every release is a git tag with a [GitHub Release](https://github.com/LeeFlannery/imap-mcp/releases) page:
+what changed, who to thank, and a wheel if you want one. The whole story,
+release by release, is in [CHANGELOG.md](CHANGELOG.md).
+
+Version numbers follow [semver](https://semver.org) with the usual 0.x rule:
+until 1.0, a **minor** bump (0.2.0 to 0.3.0) may change a tool's arguments or
+output, and a **patch** bump (0.2.0 to 0.2.1) only fixes bugs. Before you jump
+a minor version, read that release's **Breaking** heading. It's short, and it
+will save you a confused afternoon.
+
+### Run a specific version
+
+No clone needed. [uvx](https://docs.astral.sh/uv/guides/tools/) installs a
+tagged release into a cached, throwaway environment and runs it:
+
+```sh
+uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.1.0 imap-mcp
+```
+
+Run this way, the server has no project folder to find `accounts.toml` in,
+so `IMAP_MCP_ACCOUNTS` must hold the **absolute** path to your config. The
+password variables still need to be set, exactly as above.
+
+Pinned in Claude Code:
+
+```sh
+claude mcp add --env IMAP_MCP_ACCOUNTS=/Users/you/.config/imap-mcp/accounts.toml \
+  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.1.0 imap-mcp
+```
+
+Or in any client's JSON config:
+
+```json
+{
+  "mcpServers": {
+    "imap": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.1.0", "imap-mcp"],
+      "env": {"IMAP_MCP_ACCOUNTS": "/Users/you/.config/imap-mcp/accounts.toml"}
+    }
+  }
+}
+```
+
+To upgrade, change the tag (the badge at the top shows the newest), skim the
+changelog, restart your client. To go back, change it back. Nothing is stored
+anywhere except your own config file, so switching versions is free. Want the
+bleeding edge instead? Use `@main`, and enjoy.
+
 ## Tools
 
 **`list_accounts()`** configured accounts with live status. Run this first;
@@ -126,26 +197,63 @@ it tells you which mailboxes are queryable and what to pass as `account`.
 {"account": "personal", "email": "you@example.com", "enabled": true, "status": "ok"}
 ```
 
-**`list_emails(account?, since?, unread_only?, limit?)`** recent mail, newest
-first. Omit `account` to merge all enabled accounts into one timeline.
+**`list_folders(account)`** the selectable folders of one account (INBOX,
+Sent, Archive, ...). Use the names as `folder` in the other tools.
 
-**`search_emails(query, account?, since?, limit?)`** free-text search over
-sender, subject, and body. Also cross-account unless you name one.
+**`list_emails(account?, folder?, since?, unread_only?, limit?)`** recent mail
+in one folder (default `INBOX`), newest first. Omit `account` to merge all
+enabled accounts into one timeline.
+
+**`search_emails(query, account?, folder?, since?, limit?)`** free-text search
+over sender, subject, and body. Searches every folder unless you name one, and
+every account unless you name one. On accounts with an "all mail" folder
+(Gmail's All Mail, or any folder flagged `\All`), that folder alone is
+searched: it already holds everything except spam and trash, including
+archived mail that is in no other folder. Elsewhere the all-folders search
+skips spam, trash and virtual folders that repeat mail from elsewhere
+(Starred, Important), by their special-use flags and, for servers without those flags,
+by a last path segment named Trash, Spam, Junk, Junk Email, Deleted Items, ...
+(so `Clients/Spam` is skipped too). It drops duplicates by Message-ID, keeping
+the INBOX copy, and fetches bodies only for the rows it returns.
 
 Both return compact rows:
 
 ```json
-{"account": "personal", "id": "4711", "from": "billing@hetzner.com",
- "subject": "Invoice 2026-07", "date": "2026-07-03T09:12:44+00:00",
- "unread": true, "snippet": "Your invoice for July..."}
+{"account": "personal", "folder": "INBOX", "id": "4711",
+ "message_id": "<20260703091244.1234@hetzner.com>", "from": "billing@hetzner.com",
+ "to": ["you@example.com"], "subject": "Invoice 2026-07",
+ "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July..."}
 ```
 
-**`get_email(account, id)`** one full message by the `id` from a row, with
-plain-text body preferred over HTML. Reading it does not mark it read.
+**`get_email(account, id, folder)`** one full message by the `id` and
+`folder` from the same row. Both are required: IMAP UIDs are per folder, so an
+id from one folder means a different message in another. Plain-text body is
+preferred over HTML, plus an `attachments` list (index, filename, content type, size).
+Reading it does not mark it read.
+
+**`save_attachment(account, id, index, folder)`** saves one attachment (by its
+`index` from `get_email`, with the same `id` and `folder`) into
+`IMAP_MCP_ATTACHMENT_DIR` (an absolute path; `~` is expanded) and returns the
+file path, so the client can read it with its own file tools (PDFs, images,
+...). Disabled unless that variable is set. Attachments larger than
+`IMAP_MCP_ATTACHMENT_MAX_MB` (default 25) are refused and nothing is written. Files land only in that directory, with a
+cleaned name prefixed by account, folder, id and index; nothing is opened or
+executed.
 
 Dates are ISO (`YYYY-MM-DD`); `since` filters everywhere; `limit` applies per
-account when merging. If one account is down, its error comes back as a row
-and the other accounts still answer.
+account when merging. If one account or folder is down, its error comes back
+as a row and the others still answer.
+
+## Audit log
+
+Set `IMAP_MCP_AUDIT_LOG` to a file path, e.g. `~/imap-mcp-audit.log`, to get
+one JSON line per mail tool call, failed calls included: time, tool, arguments
+(including search queries), and the messages returned (account, folder, id,
+sender, subject, date; for saved attachments the file name and path) or the
+error. Bodies, snippets and attachment contents are never logged.
+`~` is expanded; a relative path resolves against the server's working
+directory, which depends on the MCP client. The file is created readable by
+its owner only (mode 0600 on POSIX). Unset, nothing is written.
 
 ## Troubleshooting
 
@@ -156,7 +264,10 @@ and the other accounts still answer.
   using the account password; these providers require an app password (see
   cheat sheet).
 - **Config not found**: the server looks for `accounts.toml` next to
-  `pyproject.toml`, or wherever `IMAP_MCP_ACCOUNTS` points.
+  `pyproject.toml`, or wherever `IMAP_MCP_ACCOUNTS` points. Installed with
+  `uvx` (or any other way than running from a clone), there is no
+  `pyproject.toml` to sit next to, so set `IMAP_MCP_ACCOUNTS` to an absolute
+  path.
 
 ## Development
 
@@ -164,9 +275,12 @@ and the other accounts still answer.
 uv run pytest
 ```
 
-31 tests, no network: the IMAP layer is faked. The suite locks in the
-read-only contract (`mark_seen=False` on every fetch), per-account error
-isolation, and config handling.
+100 tests, no network: the IMAP layer is faked. The suite locks in the
+read-only contract (read-only select and `mark_seen=False` on every fetch),
+per-account and per-folder error isolation, the audit log, and config
+handling.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get into `main`.
 
 ## License
 

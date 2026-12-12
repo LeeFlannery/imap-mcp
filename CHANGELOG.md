@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+While the version is below 1.0.0, a minor release (0.x.0) may break a tool's
+arguments or output, and a patch release (0.x.y) only fixes bugs. Breaking
+changes are listed under **Breaking**.
+
+## [Unreleased]
+
+Planned as 0.2.0, because it has breaking changes. Entries marked *pending*
+describe pull requests that are still open; update them when each one merges.
+
+### Breaking
+
+- `get_email` now requires a `folder` argument, because IMAP UIDs are only
+  unique within a folder. Pass the `folder` value from the `list_emails` or
+  `search_emails` row. ([#3])
+
+### Added
+
+- `list_folders` tool, and an optional `folder` argument on `list_emails`,
+  `search_emails` and `get_email`. `search_emails` searches all folders by
+  default; rows now include `folder`. ([#3])
+- Opt-in audit log: set `IMAP_MCP_AUDIT_LOG` to append one JSON line per mail
+  tool call, with metadata only and never message bodies. The file is created
+  with mode 0600 and failed calls are recorded too. ([#3])
+- Pushing a version tag publishes a GitHub Release, with notes taken from
+  this file and the wheel and sdist attached. A test checks that the version
+  in `pyproject.toml` always has a section here. ([#8])
+- README: how to run a specific release with `uvx`, the version rules, and a
+  few things to ask. ([#8])
+- `get_email` returns an `attachments` list (index, filename, content type,
+  size), and a new `save_attachment(account, id, index, folder)` tool writes
+  one attachment into the opt-in `IMAP_MCP_ATTACHMENT_DIR` (an absolute path)
+  and returns where it landed. Attachments over `IMAP_MCP_ATTACHMENT_MAX_MB`
+  (default 25) are refused, and every save is audited. ([#4])
+- *Pending:* `list_emails` and `search_emails` rows carry `has_attachments`
+  and `attachments` metadata, read from `BODYSTRUCTURE` without downloading
+  any attachment. ([#5])
+
+### Changed
+
+- Folders are opened with `EXAMINE` (read-only select) instead of `SELECT`, so
+  the server itself refuses changes, on top of `BODY.PEEK`. ([#3])
+- The all-folders search skips Trash, Spam/Junk and virtual folders that
+  repeat mail from elsewhere, drops duplicate Message-IDs (keeping the INBOX
+  copy), and fetches bodies only for the rows it returns. ([#3])
+- Rows sort on the real UTC time instead of the ISO date string, and folder
+  flags are compared case-insensitively. ([#3])
+- `list_folders` and `get_email` refuse disabled accounts. ([#3])
+- The server reports the version from the installed package, so
+  `pyproject.toml` is the only place the version is set. ([#8])
+
+### Fixed
+
+- On Gmail, the default all-folders search found no archived mail,
+  because archived mail lives only in All Mail, which was skipped. When an
+  account has a `\All` folder, the search now uses that folder alone. ([#7])
+
+## [0.1.0] - 2026-12-08
+
+First tagged release.
+
+### Added
+
+- Read-only, multi-account IMAP MCP server over stdio.
+- Tools: `list_accounts`, `list_emails`, `search_emails` and `get_email`,
+  each able to span every configured account in one call.
+- Accounts configured in `accounts.toml` (or `IMAP_MCP_ACCOUNTS`); passwords
+  are read only from the environment variable each account names.
+- Messages fetched with `BODY.PEEK`, so reading never marks mail as read.
+- Offline test suite, ruff, and CI on Python 3.12 and 3.13.
+
+[Unreleased]: https://github.com/LeeFlannery/imap-mcp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/LeeFlannery/imap-mcp/releases/tag/v0.1.0
+[#3]: https://github.com/LeeFlannery/imap-mcp/pull/3
+[#4]: https://github.com/LeeFlannery/imap-mcp/pull/4
+[#5]: https://github.com/LeeFlannery/imap-mcp/pull/5
+[#7]: https://github.com/LeeFlannery/imap-mcp/pull/7
+[#8]: https://github.com/LeeFlannery/imap-mcp/pull/8
