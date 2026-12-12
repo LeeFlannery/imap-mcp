@@ -27,6 +27,11 @@ describe pull requests that are still open; update them when each one merges.
 - Opt-in audit log: set `IMAP_MCP_AUDIT_LOG` to append one JSON line per mail
   tool call, with metadata only and never message bodies. The file is created
   with mode 0600 and failed calls are recorded too. ([#3])
+- Pushing a version tag publishes a GitHub Release, with notes taken from
+  this file and the wheel and sdist attached. A test checks that the version
+  in `pyproject.toml` always has a section here. ([#8])
+- README: how to run a specific release with `uvx`, the version rules, and a
+  few things to ask. ([#8])
 - *Pending:* `get_email` returns an `attachments` list, and a new
   `save_attachment` tool writes one attachment into the opt-in
   `IMAP_MCP_ATTACHMENT_DIR`. ([#4])
