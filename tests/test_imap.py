@@ -269,15 +269,48 @@ def test_fetch_rows_all_folders_skips_virtual_spam_and_trash(config, monkeypatch
     monkeypatch.setenv("ALPHA_PW", "pw")
     FakeMailBox.folders = [
         ("INBOX", ()),
-        ("[Gmail]/All Mail", ("\\All",)),
-        ("[Gmail]/Starred", ("\\Flagged",)),
-        ("[Gmail]/Important", ("\\Important",)),
+        ("Starred", ("\\Flagged",)),
+        ("Important", ("\\Important",)),
         ("Spam", ("\\Junk",)),
         ("Trash", ("\\Trash",)),
+        ("Archive", ("\\Archive",)),
     ]
     imap.fetch_rows(accounts.get_account("alpha"), folder=None)
     picked = [f for f, _ in FakeMailBox.instances[-1].folder.selected]
-    assert picked == ["INBOX"]
+    assert picked == ["INBOX", "Archive"]
+
+
+def test_fetch_rows_all_folders_searches_only_all_mail_when_present(config, monkeypatch):
+    # Gmail: archived mail lives only in All Mail, which holds everything but
+    # spam and trash, so it is searched alone (and labels are not walked).
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [
+        ("INBOX", ()),
+        ("Receipts", ()),
+        ("[Gmail]", ("\\Noselect", "\\HasChildren")),
+        ("[Gmail]/All Mail", ("\\HasNoChildren", "\\all")),
+        ("[Gmail]/Starred", ("\\Flagged",)),
+        ("[Gmail]/Spam", ("\\Junk",)),
+        ("[Gmail]/Trash", ("\\Trash",)),
+    ]
+    FakeMailBox.messages = {
+        "INBOX": [msg_on("1", 1)],
+        "[Gmail]/All Mail": [msg_on("90", 2)],  # archived: in no other folder
+    }
+    rows = imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+
+    assert [(r["folder"], r["id"]) for r in rows] == [("[Gmail]/All Mail", "90")]
+    picked = {f for f, _ in FakeMailBox.instances[-1].folder.selected}
+    assert picked == {"[Gmail]/All Mail"}
+
+
+def test_named_folder_still_searches_just_that_folder_on_gmail(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [("INBOX", ()), ("[Gmail]/All Mail", ("\\All",))]
+    FakeMailBox.messages = {"INBOX": [msg_on("1", 1)]}
+    rows = imap.fetch_rows(accounts.get_account("alpha"), folder="INBOX")
+
+    assert [(r["folder"], r["id"]) for r in rows] == [("INBOX", "1")]
 
 
 def test_fetch_rows_all_folders_skips_trash_by_name_without_flags(config, monkeypatch):
