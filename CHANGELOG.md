@@ -43,6 +43,8 @@ still open; update them when each one merges.
 - Rows sort on the real UTC time instead of the ISO date string, and folder
   flags are compared case-insensitively. ([#3])
 - `list_folders` and `get_email` refuse disabled accounts. ([#3])
+- The server reports the version from the installed package, so
+  `pyproject.toml` is the only place the version is set. ([#8])
 
 ### Fixed
 
@@ -70,3 +72,4 @@ First tagged release.
 [#4]: https://github.com/LeeFlannery/imap-mcp/pull/4
 [#5]: https://github.com/LeeFlannery/imap-mcp/pull/5
 [#7]: https://github.com/LeeFlannery/imap-mcp/pull/7
+[#8]: https://github.com/LeeFlannery/imap-mcp/pull/8
