@@ -185,3 +185,13 @@ def test_disabled_account_is_refused_and_audited(config, monkeypatch, tmp_path):
         "PermissionError: account 'off' is disabled",
         "PermissionError: account 'off' is disabled",
     ]
+
+
+def test_server_version_matches_pyproject():
+    import tomllib
+    from pathlib import Path
+
+    from imap_mcp.server import mcp
+
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert mcp.version == pyproject["project"]["version"]

@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
+from importlib.metadata import version
 
 from mcp.server.mcpserver import MCPServer
 
 from . import accounts as acct
 from . import audit, imap
 
-mcp = MCPServer("imap-mcp", version="0.1.0")
+# The version lives only in pyproject.toml; read it from the installed package.
+mcp = MCPServer("imap-mcp", version=version("imap-mcp"))
 
 
 def _audited[T](tool: str, args: dict, call: Callable[[], T]) -> T:
