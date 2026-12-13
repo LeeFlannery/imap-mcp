@@ -37,9 +37,11 @@ describe pull requests that are still open; update them when each one merges.
   one attachment into the opt-in `IMAP_MCP_ATTACHMENT_DIR` (an absolute path)
   and returns where it landed. Attachments over `IMAP_MCP_ATTACHMENT_MAX_MB`
   (default 25) are refused, and every save is audited. ([#4])
-- *Pending:* `list_emails` and `search_emails` rows carry `has_attachments`
-  and `attachments` metadata, read from `BODYSTRUCTURE` without downloading
-  any attachment. ([#5])
+- *Pending:* `list_emails` and `search_emails` rows carry `has_attachments`,
+  `attachments` (`index`, `filename`, `content_type`, `encoded_size`) and
+  `attachments_truncated`, read from `BODYSTRUCTURE` in one extra metadata
+  request per folder for every 50 rows. Each `index` matches `get_email` and
+  `save_attachment`. ([#5])
 
 ### Changed
 

@@ -102,6 +102,11 @@ def list_emails(
     since: ISO date (YYYY-MM-DD) lower bound, optional.
     unread_only: only unseen messages.
     limit: max rows (per account when merging).
+
+    Rows include has_attachments (true/false, or null when unknown) and
+    attachments [{index, filename, content_type, encoded_size}]; pass index to
+    save_attachment with the row's id and folder. attachments_truncated is true
+    when more than 20 were found.
     """
 
     def run() -> list[dict]:
@@ -138,6 +143,11 @@ def search_emails(
     folder: folder name (see list_folders). Omit to search ALL folders.
     since: ISO date (YYYY-MM-DD) lower bound, optional.
     limit: max rows (per account when merging).
+
+    Rows include has_attachments (true/false, or null when unknown) and
+    attachments [{index, filename, content_type, encoded_size}]; pass index to
+    save_attachment with the row's id and folder. attachments_truncated is true
+    when more than 20 were found.
     """
 
     def run() -> list[dict]:

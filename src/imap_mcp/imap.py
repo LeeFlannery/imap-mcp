@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import imaplib
 import os
 import re
 import tempfile
@@ -20,6 +21,7 @@ from pathlib import Path
 from imap_tools import AND, OR, MailBox
 
 from .accounts import Account
+from .bodystructure import Summary, attachments_from_fetch
 
 # Folders with these flags cannot be selected (containers, placeholders).
 # IMAP flags are case-insensitive, so all flag checks compare lowercase.
@@ -46,6 +48,9 @@ _EPOCH = dt.datetime.min.replace(tzinfo=dt.UTC)
 
 # Characters kept in saved attachment file names; everything else becomes "_".
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._() -]")
+
+# UIDs per BODYSTRUCTURE lookup on list/search rows.
+ATTACHMENT_FETCH_CHUNK = 50
 
 
 @contextmanager
@@ -145,6 +150,31 @@ def row(msg, account_key: str, folder: str = "INBOX") -> dict:
     }
 
 
+def _attachments_by_uid(box: MailBox, uids: list[str]) -> dict[str, Summary | None]:
+    """Attachment metadata from BODYSTRUCTURE only: no part content, no \\Seen.
+
+    A refused or failed lookup leaves those messages' attachments unknown (None, reported as
+    null); it never fails the listing. A dropped connection ends the lookup, since every
+    later chunk would fail the same way.
+    """
+    found: dict[str, Summary | None] = {}
+    for start in range(0, len(uids), ATTACHMENT_FETCH_CHUNK):
+        chunk = ",".join(uids[start : start + ATTACHMENT_FETCH_CHUNK])
+        try:
+            status, data = box.client.uid("FETCH", chunk, "(UID BODYSTRUCTURE)")
+        except (imaplib.IMAP4.abort, OSError):
+            break
+        except imaplib.IMAP4.error:
+            continue
+        if status != "OK":
+            continue
+        for uid, summary in attachments_from_fetch(data).items():
+            # A stray reply for a UID from an earlier chunk never erases what was read.
+            if summary is not None or uid not in found:
+                found[uid] = summary
+    return found
+
+
 def _criteria(query: str | None, since: dt.date | None, unread_only: bool):
     parts = []
     if query:
@@ -173,19 +203,48 @@ def _fetch_folder(
     return [row(m, account_key, folder) for m in msgs]
 
 
-def _fill_snippets(box: MailBox, rows: list[dict]) -> None:
-    """Fetch bodies only for the rows that survived the trim, to set snippets."""
+def _fill_trimmed_rows(box: MailBox, rows: list[dict]) -> None:
+    """For the rows that survived the trim, fetch bodies to set snippets and
+    read BODYSTRUCTURE to set attachments, one folder at a time: UIDs are only
+    unique within a folder."""
     by_folder: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
+        _set_unknown_attachments(r)
         by_folder[r["folder"]].append(r)
     for folder, folder_rows in by_folder.items():
-        with suppress(Exception):  # rows keep an empty snippet on failure
+        try:
             box.folder.set(folder, readonly=True)
+        except Exception:  # noqa: BLE001 -- rows keep empty snippet, unknown attachments
+            continue
+        with suppress(Exception):  # rows keep an empty snippet on failure
             uids = [r["id"] for r in folder_rows]
             msgs = box.fetch(AND(uid=uids), mark_seen=False, bulk=True)
             snippets = {m.uid: _snippet(m) for m in msgs}
             for r in folder_rows:
                 r["snippet"] = snippets.get(r["id"], "")
+        _set_attachments(box, folder_rows)
+
+
+def _set_unknown_attachments(r: dict) -> None:
+    r["has_attachments"] = None
+    r["attachments"] = []
+    r["attachments_truncated"] = False
+
+
+def _set_attachments(box: MailBox, rows: list[dict]) -> None:
+    """Set has_attachments/attachments/attachments_truncated on rows from the
+    selected folder, from BODYSTRUCTURE. Rows the lookup could not read stay
+    unknown (has_attachments null); a failure here never fails the listing."""
+    for r in rows:
+        _set_unknown_attachments(r)
+    with suppress(Exception):
+        found = _attachments_by_uid(box, [r["id"] for r in rows if r["id"]])
+        for r in rows:
+            summary = found.get(r["id"])
+            if summary is not None:
+                r["has_attachments"] = bool(summary.attachments)
+                r["attachments"] = summary.attachments
+                r["attachments_truncated"] = summary.truncated
 
 
 def _inbox_first(r: dict) -> int:
@@ -226,7 +285,9 @@ def fetch_rows(
     crit = _criteria(query, since, unread_only)
     with open_box(account, folder=None) as box:
         if folder is not None:
-            return _fetch_folder(box, account.key, folder, crit, limit)
+            rows = _fetch_folder(box, account.key, folder, crit, limit)
+            _set_attachments(box, rows)
+            return rows
         rows: list[dict] = []
         errors: list[dict] = []
         for name in _search_folders(box):
@@ -241,7 +302,7 @@ def fetch_rows(
         rows = _dedupe(rows)
         rows.sort(key=date_key, reverse=True)
         rows = rows[:limit]
-        _fill_snippets(box, rows)
+        _fill_trimmed_rows(box, rows)
     return rows + errors
 
 

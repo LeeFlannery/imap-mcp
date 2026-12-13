@@ -222,8 +222,22 @@ Both return compact rows:
 {"account": "personal", "folder": "INBOX", "id": "4711",
  "message_id": "<20260703091244.1234@hetzner.com>", "from": "billing@hetzner.com",
  "to": ["you@example.com"], "subject": "Invoice 2026-07",
- "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July..."}
+ "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July...",
+ "has_attachments": true, "attachments_truncated": false,
+ "attachments": [{"index": 0, "filename": "invoice.pdf", "content_type": "application/pdf",
+                  "encoded_size": 48213}]}
 ```
+
+`has_attachments` and `attachments` come from the server's BODYSTRUCTURE: one
+extra metadata request per folder for every 50 rows, which never marks anything
+read. Each attachment's `index` is the one `get_email` and `save_attachment`
+use for that message. `encoded_size` is the size on the wire in bytes; base64
+makes it about a third larger than the file `get_email` reports in `size`.
+Inline images without a file name (signature logos, pictures in the body) are
+not listed. At most 20 are listed per row; `attachments_truncated` is `true`
+when there were more. If the structure can't be read for a message,
+`has_attachments` is `null` and `attachments` is empty: unknown, not "none".
+Error rows have no attachment fields.
 
 **`get_email(account, id, folder)`** one full message by the `id` and
 `folder` from the same row. Both are required: IMAP UIDs are per folder, so an
