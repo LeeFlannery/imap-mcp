@@ -66,7 +66,7 @@ describe pull requests that are still open; update them when each one merges.
   account, a bad `since` date, a missing config file or a mail server error.
   These failures are now raised as the SDK's `ToolError`, so their message
   reaches the client again. Unexpected errors still show only the generic
-  text, and every failure is still written to the audit log.
+  text, and every failure is still written to the audit log. ([#11])
 
 ## [0.1.0] - 2026-12-08
 
@@ -89,3 +89,4 @@ First tagged release.
 [#5]: https://github.com/LeeFlannery/imap-mcp/pull/5
 [#7]: https://github.com/LeeFlannery/imap-mcp/pull/7
 [#8]: https://github.com/LeeFlannery/imap-mcp/pull/8
+[#11]: https://github.com/LeeFlannery/imap-mcp/pull/11
