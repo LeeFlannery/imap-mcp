@@ -8,6 +8,7 @@ imap-tools issues BODY.PEEK and reading a message never sets the \\Seen flag.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import imaplib
 import os
 import re
@@ -348,8 +349,17 @@ def _fetch_message(account: Account, uid: str, folder: str):
 
 
 def _name_part(text: str, max_len: int) -> str:
-    """One piece of a file name: unsafe characters (including / and \\) become _."""
-    return _UNSAFE_NAME_CHARS.sub("_", text)[:max_len]
+    """One piece of a file name: unsafe characters (including / and \\) become _.
+
+    When cleaning or truncating changes the text, a short hash of the original
+    is appended, so two long folder names that share a start (or names like
+    "a/b" and "a_b") never map to the same file name and overwrite each other.
+    """
+    cleaned = _UNSAFE_NAME_CHARS.sub("_", text)
+    if cleaned == text and len(text) <= max_len:
+        return text
+    tag = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return f"{cleaned[: max_len - len(tag) - 1]}-{tag}"
 
 
 def safe_filename(name: str | None, max_len: int = 120) -> str:

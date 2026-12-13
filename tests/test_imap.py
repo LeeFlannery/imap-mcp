@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -531,8 +532,9 @@ def test_save_attachment_keeps_account_and_full_folder(config, monkeypatch, tmp_
     FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf"),))]
     one = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "[Gmail]/Sent Mail", dest)
     two = imap.save_attachment(accounts.get_account("gmailish"), "42", 0, "[Gmail]/Sent Mail", dest)
-    assert Path(one["path"]).name == "alpha-_Gmail__Sent Mail-42-0-a.pdf"
-    assert Path(two["path"]).name == "gmailish-_Gmail__Sent Mail-42-0-a.pdf"
+    tag = hashlib.sha256(b"[Gmail]/Sent Mail").hexdigest()[:8]
+    assert Path(one["path"]).name == f"alpha-_Gmail__Sent Mail-{tag}-42-0-a.pdf"
+    assert Path(two["path"]).name == f"gmailish-_Gmail__Sent Mail-{tag}-42-0-a.pdf"
 
 
 def test_safe_filename_keeps_extension_when_truncating():
@@ -546,7 +548,47 @@ def test_save_attachment_long_folder_keeps_uid_and_index(config, monkeypatch, tm
     out = imap.save_attachment(
         accounts.get_account("alpha"), "42", 0, "F" * 300, tmp_path / "attachments"
     )
-    assert Path(out["path"]).name == "alpha-" + "F" * 60 + "-42-0-a.pdf"
+    tag = hashlib.sha256(b"F" * 300).hexdigest()[:8]
+    assert Path(out["path"]).name == f"alpha-{'F' * 51}-{tag}-42-0-a.pdf"
+
+
+def test_save_attachment_plain_folder_name_unchanged(config, monkeypatch, tmp_path):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf"),))]
+    out = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "Sent", tmp_path / "a")
+    assert Path(out["path"]).name == "alpha-Sent-42-0-a.pdf"
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        # Long folders that only differ past the 60-character cut.
+        ("Clients/" + "Acme Corporation " * 4 + "Q1", "Clients/" + "Acme Corporation " * 4 + "Q2"),
+        # Folders that clean to the same text.
+        ("Projects/2026", "Projects_2026"),
+        ("Re:Invoices", "Re?Invoices"),
+    ],
+)
+def test_save_attachment_similar_folders_do_not_overwrite(
+    config, monkeypatch, tmp_path, first, second
+):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    dest = tmp_path / "attachments"
+    acct = accounts.get_account("alpha")
+    FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"one"),))]
+    one = imap.save_attachment(acct, "42", 0, first, dest)
+    FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"two"),))]
+    two = imap.save_attachment(acct, "42", 0, second, dest)
+    assert one["path"] != two["path"]
+    assert Path(one["path"]).read_bytes() == b"one"
+    assert Path(two["path"]).read_bytes() == b"two"
+
+
+def test_name_part_stays_within_length():
+    for text in ("x" * 500, "é" * 500, "a/b" * 100):
+        part = imap._name_part(text, 60)
+        assert len(part) <= 60
+        assert part.isascii()
 
 
 @pytest.mark.parametrize("uid", ["1:*", "*", "42,43", "", "-1", "4 2", "²", "١٢"])
