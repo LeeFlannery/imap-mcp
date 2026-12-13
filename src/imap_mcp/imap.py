@@ -21,7 +21,8 @@ from pathlib import Path
 from imap_tools import AND, OR, MailBox
 
 from .accounts import Account
-from .bodystructure import Summary, attachments_from_fetch
+from .bodystructure import Summary, TextPart, attachments_from_fetch
+from .textify import decode_part, html_to_text
 
 # Folders with these flags cannot be selected (containers, placeholders).
 # IMAP flags are case-insensitive, so all flag checks compare lowercase.
@@ -55,6 +56,11 @@ NAME_SEP = "~"
 
 # UIDs per BODYSTRUCTURE lookup on list/search rows.
 ATTACHMENT_FETCH_CHUNK = 50
+
+# Characters in a row's snippet, and how much of the text part is fetched to build it.
+# HTML gets more, because a style block or layout tables often come before any text.
+SNIPPET_CHARS = 200
+SNIPPET_BYTES = {"plain": 4096, "html": 32768}
 
 # Seconds a connection attempt or any single read from the mail server may take
 # (IMAP_MCP_TIMEOUT). Without one, a server that stops answering hangs the tool call.
@@ -165,9 +171,13 @@ def date_key(r: dict) -> dt.datetime:
     return d if d.tzinfo else d.replace(tzinfo=dt.UTC)
 
 
-def _snippet(msg, length: int = 200) -> str:
-    body = (msg.text or msg.html or "").strip().replace("\r", " ").replace("\n", " ")
-    return body[:length]
+def _snippet_of(text: str) -> str:
+    return " ".join(text.split())[:SNIPPET_CHARS]
+
+
+def _snippet(msg) -> str:
+    """Snippet from a fully fetched message (empty for a headers-only fetch)."""
+    return _snippet_of(msg.text or html_to_text(msg.html or ""))
 
 
 def _message_id(msg) -> str | None:
@@ -234,9 +244,9 @@ def _charset(crit) -> str:
     return "US-ASCII" if str(crit).isascii() else "UTF-8"
 
 
-def _fetch_folder(
-    box: MailBox, account_key: str, folder: str, crit, limit: int, headers_only: bool = False
-) -> list[dict]:
+def _fetch_folder(box: MailBox, account_key: str, folder: str, crit, limit: int) -> list[dict]:
+    """Rows for the newest matches in one folder, from headers only: no body and no
+    attachment is downloaded here (see _fill_rows)."""
     box.folder.set(folder, readonly=True)
     msgs = box.fetch(
         crit,
@@ -245,15 +255,14 @@ def _fetch_folder(
         reverse=True,  # newest first
         mark_seen=False,  # BODY.PEEK -- never touch \Seen
         bulk=True,
-        headers_only=headers_only,
+        headers_only=True,
     )
     return [row(m, account_key, folder) for m in msgs]
 
 
 def _fill_trimmed_rows(box: MailBox, rows: list[dict]) -> None:
-    """For the rows that survived the trim, fetch bodies to set snippets and
-    read BODYSTRUCTURE to set attachments, one folder at a time: UIDs are only
-    unique within a folder."""
+    """Fill snippets and attachments on the rows that survived the trim, one
+    folder at a time: UIDs are only unique within a folder."""
     by_folder: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         _set_unknown_attachments(r)
@@ -263,35 +272,85 @@ def _fill_trimmed_rows(box: MailBox, rows: list[dict]) -> None:
             box.folder.set(folder, readonly=True)
         except Exception:  # noqa: BLE001 -- rows keep empty snippet, unknown attachments
             continue
-        with suppress(Exception):  # rows keep an empty snippet on failure
-            uids = [r["id"] for r in folder_rows]
-            msgs = box.fetch(AND(uid=uids), mark_seen=False, bulk=True)
-            snippets = {m.uid: _snippet(m) for m in msgs}
-            for r in folder_rows:
-                r["snippet"] = snippets.get(r["id"], "")
-        _set_attachments(box, folder_rows)
+        _fill_rows(box, folder_rows)
 
 
-def _set_unknown_attachments(r: dict) -> None:
-    r["has_attachments"] = None
-    r["attachments"] = []
-    r["attachments_truncated"] = False
+def _uid_of(head: bytes, tail: object) -> str | None:
+    """The UID in a FETCH response, which a server may put before or after the literal."""
+    for text in (head, tail if isinstance(tail, bytes) else b""):
+        found = re.search(rb"\bUID\s+(\d+)", text)
+        if found:
+            return str(int(found[1]))
+    return None
 
 
-def _set_attachments(box: MailBox, rows: list[dict]) -> None:
-    """Set has_attachments/attachments/attachments_truncated on rows from the
-    selected folder, from BODYSTRUCTURE. Rows the lookup could not read stay
-    unknown (has_attachments null); a failure here never fails the listing."""
+def _snippet_bytes(box: MailBox, uids: list[str], section: str, size: int) -> dict[str, bytes]:
+    """The first `size` bytes of body part `section` of each message, with BODY.PEEK so
+    \\Seen is never set. Only that part is transferred, never the whole message."""
+    found: dict[str, bytes] = {}
+    for start in range(0, len(uids), ATTACHMENT_FETCH_CHUNK):
+        chunk = ",".join(uids[start : start + ATTACHMENT_FETCH_CHUNK])
+        try:
+            status, data = box.client.uid("FETCH", chunk, f"(UID BODY.PEEK[{section}]<0.{size}>)")
+        except (imaplib.IMAP4.abort, OSError):
+            break
+        except imaplib.IMAP4.error:
+            continue
+        if status != "OK":
+            continue
+        items = data if isinstance(data, list) else []
+        for i, item in enumerate(items):
+            if isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], bytes):
+                uid = _uid_of(item[0], items[i + 1] if i + 1 < len(items) else None)
+                if uid and uid not in found:
+                    found[uid] = item[1]
+    return found
+
+
+def _set_snippets(box: MailBox, rows: list[dict], parts: dict[str, TextPart]) -> None:
+    """Set each row's snippet from the start of its text part, fetched in one request per
+    section and part type for every 50 rows. Rows without a known text part keep ""."""
+    groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for uid, part in parts.items():
+        groups[(part.section, part.subtype)].append(uid)
+    raw: dict[str, bytes] = {}
+    for (section, subtype), uids in groups.items():
+        raw |= _snippet_bytes(box, uids, section, SNIPPET_BYTES[subtype])
     for r in rows:
+        part, data = parts.get(r["id"]), raw.get(r["id"])
+        if part is None or data is None:
+            continue
+        partial = len(data) >= SNIPPET_BYTES[part.subtype]
+        text = decode_part(data, part.encoding, part.charset, partial)
+        r["snippet"] = _snippet_of(html_to_text(text) if part.subtype == "html" else text)
+
+
+def _fill_rows(box: MailBox, rows: list[dict]) -> None:
+    """Set snippets and attachments on rows from the selected folder. BODYSTRUCTURE gives
+    the attachments and the text part; then only the start of that part is fetched for the
+    snippet. A failure here never fails the listing: rows keep an empty snippet and
+    unknown attachments."""
+    for r in rows:
+        r["snippet"] = ""
         _set_unknown_attachments(r)
     with suppress(Exception):
         found = _attachments_by_uid(box, [r["id"] for r in rows if r["id"]])
+        parts: dict[str, TextPart] = {}
         for r in rows:
             summary = found.get(r["id"])
             if summary is not None:
                 r["has_attachments"] = bool(summary.attachments)
                 r["attachments"] = summary.attachments
                 r["attachments_truncated"] = summary.truncated
+                if summary.text is not None:
+                    parts[r["id"]] = summary.text
+        _set_snippets(box, rows, parts)
+
+
+def _set_unknown_attachments(r: dict) -> None:
+    r["has_attachments"] = None
+    r["attachments"] = []
+    r["attachments_truncated"] = False
 
 
 def _inbox_first(r: dict) -> int:
@@ -324,10 +383,11 @@ def fetch_rows(
 ) -> list[dict]:
     """Rows from one folder, or from every searchable folder when folder is None.
 
-    Across folders only headers are fetched first; after merging, removing
-    duplicates and keeping the newest `limit` rows, bodies are fetched for just
-    those rows. A folder that fails comes back as an error row and the other
-    folders still answer.
+    Only headers are fetched first. Across folders, rows are then merged,
+    duplicates removed and the newest `limit` kept. For the rows returned,
+    BODYSTRUCTURE gives attachments and the text part, and the first few KB of
+    that part give the snippet: no message is downloaded whole. A folder that
+    fails comes back as an error row and the other folders still answer.
     """
     check_text("folder", folder)
     check_text("query", query)
@@ -335,13 +395,13 @@ def fetch_rows(
     with open_box(account, folder=None) as box:
         if folder is not None:
             rows = _fetch_folder(box, account.key, folder, crit, limit)
-            _set_attachments(box, rows)
+            _fill_rows(box, rows)
             return rows
         rows: list[dict] = []
         errors: list[dict] = []
         for name in _search_folders(box):
             try:
-                rows.extend(_fetch_folder(box, account.key, name, crit, limit, headers_only=True))
+                rows.extend(_fetch_folder(box, account.key, name, crit, limit))
             except Exception as e:  # noqa: BLE001 -- per-folder fail-safe
                 errors.append(
                     {"account": account.key, "folder": name, "error": f"{type(e).__name__}: {e}"}
@@ -483,6 +543,7 @@ def fetch_one(account: Account, uid: str, folder: str) -> dict | None:
         "date": m.date.isoformat() if m.date else None,
         "unread": "\\Seen" not in m.flags,
         "message_id": _message_id(m),
-        "body": (m.text or m.html or "").strip(),
+        # HTML-only mail is converted to its visible text.
+        "body": (m.text or html_to_text(m.html or "")).strip(),
         "attachments": _attachment_list(m),
     }
