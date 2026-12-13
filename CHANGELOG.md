@@ -27,6 +27,10 @@ changes are listed under **Breaking**.
 - A mail server that stopped answering hung the tool call, and with it every
   multi-account call and `list_accounts`. Connections now time out after
   `IMAP_MCP_TIMEOUT` seconds (default 30), on connect and on each read.
+- `limit` on `list_emails` and `search_emails` had no bounds, and a negative
+  value fetched nearly every message in the folder. It is now kept between 1
+  and 200: larger values are capped and smaller ones become 1, without an
+  error.
 
 ### Added
 

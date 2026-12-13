@@ -266,7 +266,7 @@ hash, so two attachments never share a file name); nothing is opened or
 executed.
 
 Dates are ISO (`YYYY-MM-DD`); `since` filters everywhere; `limit` applies per
-account when merging. If one account or folder is down, its error comes back
+account when merging, from 1 to 200 (larger values are capped). If one account or folder is down, its error comes back
 as a row and the others still answer. A server that stops answering fails
 after `IMAP_MCP_TIMEOUT` seconds (default 30) instead of hanging the call;
 the limit applies to connecting and to each read.
