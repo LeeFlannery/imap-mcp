@@ -62,6 +62,21 @@ describe pull requests that are still open; update them when each one merges.
   because archived mail lives only in All Mail, which was skipped. When an
   account has a `\All` folder, the search now uses that folder alone. ([#7])
 
+### Security
+
+- A line break in a `search_emails` query, or in a `folder` argument, was sent
+  to the mail server as the start of a new IMAP command, so text planted in an
+  email could steer a client into commands such as `DELETE` and break the
+  read-only promise. Present since 0.1.0. Every caller-supplied string bound
+  for IMAP is now refused if it holds a control character (line breaks, NUL,
+  tabs and the like), and the call fails before any connection is made. ([#12])
+- `mcp` is now required as `>=2.0,<3`: the server only runs on 2.x, and the
+  upper bound keeps a future major release from installing unreviewed. ([#12])
+- CI runs with a read-only token, the release workflow grants `contents:
+  write` to its release job only, every action is pinned to a full commit SHA,
+  and Dependabot proposes uv and Actions updates weekly after a 7-day
+  cooldown. ([#12])
+
 ## [0.1.0] - 2026-12-08
 
 First tagged release.
@@ -83,3 +98,4 @@ First tagged release.
 [#5]: https://github.com/LeeFlannery/imap-mcp/pull/5
 [#7]: https://github.com/LeeFlannery/imap-mcp/pull/7
 [#8]: https://github.com/LeeFlannery/imap-mcp/pull/8
+[#12]: https://github.com/LeeFlannery/imap-mcp/pull/12
