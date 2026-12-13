@@ -1,0 +1,77 @@
+name: Release
+
+# Pushing a version tag (v1.2.3) publishes a GitHub Release for it: the notes
+# are that version's CHANGELOG.md section, and the built wheel and sdist are
+# attached. Run it by hand ("Run workflow") to publish or refresh the Release
+# of an existing tag; then the notes come from the default branch's CHANGELOG,
+# which is how tags cut before CHANGELOG.md existed get their notes.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to publish, for example v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the tag name
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a version tag like v1.2.3"
+            exit 1
+          fi
+
+      # Notes and the notes script: the tag itself on a tag push, the default
+      # branch on a manual run.
+      - uses: actions/checkout@v7
+
+      # The code being released, always the tag.
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: tagged
+
+      - uses: astral-sh/setup-uv@v9.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Check the tag matches pyproject.toml
+        run: |
+          version=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["project"]["version"])' tagged/pyproject.toml)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match version $version in pyproject.toml"
+            exit 1
+          fi
+
+      - name: Release notes from CHANGELOG.md
+        run: python3 scripts/release_notes.py "$TAG" CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+
+      - name: Build wheel and sdist
+        run: uv build --project tagged --out-dir "$RUNNER_TEMP/dist"
+
+      - name: Publish the GitHub Release
+        run: |
+          # A manual run may refresh an old tag; only a tag push becomes Latest.
+          latest=$([ "$GITHUB_EVENT_NAME" = push ] && echo true || echo false)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release upload "$TAG" "$RUNNER_TEMP"/dist/* --clobber
+          else
+            gh release create "$TAG" "$RUNNER_TEMP"/dist/* --verify-tag \
+              --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --latest="$latest"
+          fi
