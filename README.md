@@ -155,7 +155,7 @@ No clone needed. [uvx](https://docs.astral.sh/uv/guides/tools/) installs a
 tagged release into a cached, throwaway environment and runs it:
 
 ```sh
-uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.0 imap-mcp
+uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.1 imap-mcp
 ```
 
 Run this way, the server has no project folder to find `accounts.toml` in,
@@ -168,7 +168,7 @@ Pinned in Claude Code:
 
 ```sh
 claude mcp add --env IMAP_MCP_ACCOUNTS=/Users/you/.config/imap-mcp/accounts.toml \
-  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.0 imap-mcp
+  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.1 imap-mcp
 ```
 
 Or in any client's JSON config:
@@ -178,7 +178,7 @@ Or in any client's JSON config:
   "mcpServers": {
     "imap": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.2.0", "imap-mcp"],
+      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.2.1", "imap-mcp"],
       "env": {"IMAP_MCP_ACCOUNTS": "/Users/you/.config/imap-mcp/accounts.toml"}
     }
   }
@@ -216,7 +216,7 @@ skips spam, trash and virtual folders that repeat mail from elsewhere
 (Starred, Important), by their special-use flags and, for servers without those flags,
 by a last path segment named Trash, Spam, Junk, Junk Email, Deleted Items, ...
 (so `Clients/Spam` is skipped too). It drops duplicates by Message-ID, keeping
-the INBOX copy, and fetches bodies only for the rows it returns.
+the INBOX copy.
 
 Both return compact rows:
 
@@ -230,22 +230,29 @@ Both return compact rows:
                   "encoded_size": 48213}]}
 ```
 
-`has_attachments` and `attachments` come from the server's BODYSTRUCTURE: one
-extra metadata request per folder for every 50 rows, which never marks anything
-read. Each attachment's `index` is the one `get_email` and `save_attachment`
+Listing never downloads a whole message. Rows start from headers only; then
+the server's BODYSTRUCTURE (one metadata request per folder for every 50 rows)
+gives `has_attachments`, `attachments` and the message's text part, and the
+`snippet` comes from the first few KB of that part alone (4 KB of plain text,
+or 32 KB of HTML, converted to its visible text). None of this marks anything
+read, and no attachment is transferred. Each attachment's `index` is the one `get_email` and `save_attachment`
 use for that message. `encoded_size` is the size on the wire in bytes; base64
 makes it about a third larger than the file `get_email` reports in `size`.
 Inline images without a file name (signature logos, pictures in the body) are
 not listed. At most 20 are listed per row; `attachments_truncated` is `true`
 when there were more. If the structure can't be read for a message,
-`has_attachments` is `null` and `attachments` is empty: unknown, not "none".
+`has_attachments` is `null` and `attachments` is empty: unknown, not "none",
+and its `snippet` is empty.
 Error rows have no attachment fields.
 
 **`get_email(account, id, folder)`** one full message by the `id` and
 `folder` from the same row. Both are required: IMAP UIDs are per folder, so an
 id from one folder means a different message in another. Plain-text body is
-preferred over HTML, plus an `attachments` list (index, filename, content type, size).
-Reading it does not mark it read.
+preferred; HTML-only mail comes back as its visible text, with paragraphs on
+their own lines and link targets in brackets. Scripts, styles and text hidden
+with inline styles (`display:none` and the like) are dropped, so text a
+person can't see doesn't reach the model either. Plus an `attachments` list
+(index, filename, content type, size). Reading it does not mark it read.
 
 **`save_attachment(account, id, index, folder)`** saves one attachment (by its
 `index` from `get_email`, with the same `id` and `folder`) into
@@ -259,8 +266,10 @@ hash, so two attachments never share a file name); nothing is opened or
 executed.
 
 Dates are ISO (`YYYY-MM-DD`); `since` filters everywhere; `limit` applies per
-account when merging. If one account or folder is down, its error comes back
-as a row and the others still answer.
+account when merging, from 1 to 200 (larger values are capped). If one account or folder is down, its error comes back
+as a row and the others still answer. A server that stops answering fails
+after `IMAP_MCP_TIMEOUT` seconds (default 30) instead of hanging the call;
+the limit applies to connecting and to each read.
 
 ## Audit log
 
@@ -285,6 +294,9 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
   otherwise `accounts.toml` next to `pyproject.toml` when run from a clone,
   then `~/.config/imap-mcp/accounts.toml`. The error names every path it
   tried. Set `IMAP_MCP_ACCOUNTS` to an absolute path to skip the guessing.
+- **`TimeoutError` on a slow server**: the server took longer than
+  `IMAP_MCP_TIMEOUT` seconds (default 30) to answer. Raise it, for example
+  `IMAP_MCP_TIMEOUT=90`.
 
 ## Development
 
@@ -292,12 +304,13 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-240 tests, no network: the IMAP layer is faked. The suite locks in the
+No network needed: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get into `main`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get into `main`, and
+[SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 ## Contributors
 
