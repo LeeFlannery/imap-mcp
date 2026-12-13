@@ -10,14 +10,22 @@ changes are listed under **Breaking**.
 
 ## [Unreleased]
 
-Planned as 0.2.0, because it has breaking changes. Entries marked *pending*
-describe pull requests that are still open; update them when each one merges.
+## [0.2.0] - 2026-12-12
 
 ### Breaking
 
 - `get_email` now requires a `folder` argument, because IMAP UIDs are only
   unique within a folder. Pass the `folder` value from the `list_emails` or
   `search_emails` row. ([#3] by [@empewoow])
+- `search_emails` without a `folder` now searches every folder (on Gmail, All
+  Mail) instead of only INBOX, so the same call can return different rows.
+  Each row's `id` is only valid with that row's `folder`. Pass
+  `folder="INBOX"` to keep the old behavior. ([#3] by [@empewoow], [#7])
+- `get_email` refuses a disabled account; 0.1.0 read it anyway. Enable the
+  account in `accounts.toml` to read it. ([#3] by [@empewoow])
+- `get_email` accepts only a single numeric IMAP UID as `id`. 0.1.0 passed the
+  value to the server as is, so a range such as `1:*` returned the first
+  match. Pass the `id` from a `list_emails` or `search_emails` row. ([#4] by [@empewoow])
 
 ### Added
 
@@ -52,7 +60,8 @@ describe pull requests that are still open; update them when each one merges.
   copy), and fetches bodies only for the rows it returns. ([#3] by [@empewoow])
 - Rows sort on the real UTC time instead of the ISO date string, and folder
   flags are compared case-insensitively. ([#3] by [@empewoow])
-- `list_folders` and `get_email` refuse disabled accounts. ([#3] by [@empewoow])
+- `list_folders` refuses disabled accounts, like `get_email` (see
+  Breaking). ([#3] by [@empewoow])
 - The server reports the version from the installed package, so
   `pyproject.toml` is the only place the version is set. ([#8])
 
@@ -89,8 +98,9 @@ describe pull requests that are still open; update them when each one merges.
   Queries and folder names are now refused if they hold a control character
   (line breaks, NUL, tabs and the like), and the call fails before any
   connection is made. ([#12])
-- `mcp` is now required as `>=2.0,<3`: the server only runs on 2.x, and the
-  upper bound keeps a future major release from installing unreviewed. ([#12])
+- `mcp` is now required as `>=2.3.0,<3`: the server only runs on 2.x (0.1.0
+  already did, despite declaring `>=1.28.1`), and the upper bound keeps a
+  future major release from installing unreviewed. ([#12], [#16])
 - CI runs with a read-only token, the release workflow grants `contents:
   write` to its release job only, every action is pinned to a full commit SHA,
   and Dependabot proposes uv and Actions updates weekly after a 7-day
@@ -110,7 +120,8 @@ First tagged release.
 - Messages fetched with `BODY.PEEK`, so reading never marks mail as read.
 - Offline test suite, ruff, and CI on Python 3.12 and 3.13.
 
-[Unreleased]: https://github.com/LeeFlannery/imap-mcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/LeeFlannery/imap-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/LeeFlannery/imap-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/LeeFlannery/imap-mcp/releases/tag/v0.1.0
 [#3]: https://github.com/LeeFlannery/imap-mcp/pull/3
 [#4]: https://github.com/LeeFlannery/imap-mcp/pull/4
@@ -118,5 +129,6 @@ First tagged release.
 [#7]: https://github.com/LeeFlannery/imap-mcp/pull/7
 [#8]: https://github.com/LeeFlannery/imap-mcp/pull/8
 [#12]: https://github.com/LeeFlannery/imap-mcp/pull/12
+[#16]: https://github.com/LeeFlannery/imap-mcp/pull/16
 [@empewoow]: https://github.com/empewoow
 [@kikenandez]: https://github.com/kikenandez
