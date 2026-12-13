@@ -282,6 +282,18 @@ handling.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get into `main`.
 
+## Contributors
+
+Thanks to the people who have made imap-mcp better:
+
+- [Matthijs (@empewoow)](https://github.com/empewoow): searching every
+  folder, read-only folder access and the opt-in audit log
+  ([#3](https://github.com/LeeFlannery/imap-mcp/pull/3)), and listing and
+  saving attachments ([#4](https://github.com/LeeFlannery/imap-mcp/pull/4)).
+- [Guillermo B (@kikenandez)](https://github.com/kikenandez): attachment
+  metadata on `list_emails` and `search_emails` rows
+  ([#5](https://github.com/LeeFlannery/imap-mcp/pull/5), in progress).
+
 ## License
 
 MIT
