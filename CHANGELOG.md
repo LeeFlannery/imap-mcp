@@ -61,6 +61,12 @@ describe pull requests that are still open; update them when each one merges.
 - On Gmail, the default all-folders search found no archived mail,
   because archived mail lives only in All Mail, which was skipped. When an
   account has a `\All` folder, the search now uses that folder alone. ([#7])
+- With `mcp` 2.1 or later, a failed tool call showed the client only "Error
+  executing tool X", hiding messages such as a bad id, an unknown or disabled
+  account, a bad `since` date, a missing config file or a mail server error.
+  These failures are now raised as the SDK's `ToolError`, so their message
+  reaches the client again. Unexpected errors still show only the generic
+  text, and every failure is still written to the audit log.
 
 ## [0.1.0] - 2026-12-08
 
