@@ -110,6 +110,7 @@ def list_emails(
     """
 
     def run() -> list[dict]:
+        imap.check_text("folder", folder)
         since_d = _parse_since(since)
         rows: list[dict] = []
         for a in _targets(account):
@@ -151,6 +152,10 @@ def search_emails(
     """
 
     def run() -> list[dict]:
+        # Checked once up front, so a bad value fails the call instead of
+        # turning into one error row per account.
+        imap.check_text("query", query)
+        imap.check_text("folder", folder)
         since_d = _parse_since(since)
         rows: list[dict] = []
         for a in _targets(account):
@@ -179,6 +184,7 @@ def get_email(account: str, id: str, folder: str) -> dict:
     def run() -> dict:
         a = _enabled(account)
         imap.check_uid(id)
+        imap.check_text("folder", folder)
         msg = imap.fetch_one(a, id, folder)
         if msg is None:
             return {
@@ -222,6 +228,7 @@ def save_attachment(account: str, id: str, index: int, folder: str) -> dict:
             if not dest_dir.is_absolute():
                 raise ValueError(f"IMAP_MCP_ATTACHMENT_DIR must be an absolute path, got {dest!r}")
             a = _enabled(account)
+            imap.check_text("folder", folder)
             out = imap.save_attachment(a, id, index, folder, dest_dir, _attachment_limit())
             if out is None:
                 out = {"error": f"not found in {folder}"}

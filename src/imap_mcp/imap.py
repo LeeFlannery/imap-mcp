@@ -51,11 +51,31 @@ _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._() -]")
 # UIDs per BODYSTRUCTURE lookup on list/search rows.
 ATTACHMENT_FETCH_CHUNK = 50
 
+# C0 controls, DEL and C1 controls. imap-tools quotes search values and folder
+# names but passes CR and LF through, so a line break in one would end the IMAP
+# command and start a new one, written by whoever wrote the value (for example
+# a prompt injected through an email the client just read).
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def check_text(field: str, value: str | None) -> None:
+    """Reject a caller-supplied string bound for the IMAP server if it holds a
+    control character (line breaks, NUL, tabs and the like)."""
+    if value is None:
+        return
+    found = _CONTROL_CHARS.search(value)
+    if found:
+        raise ValueError(
+            f"{field} must not contain control characters such as line breaks"
+            f" (found {found.group()!r})"
+        )
+
 
 @contextmanager
 def open_box(account: Account, folder: str | None = "INBOX") -> Iterator[MailBox]:
     """Yield a logged-in mailbox with `folder` selected read-only (None selects
     nothing). Raises on failure."""
+    check_text("folder", folder)
     pw = account.password()
     if not pw:
         raise RuntimeError(f"no password for {account.key} (env {account.password_env} unset)")
@@ -281,6 +301,8 @@ def fetch_rows(
     those rows. A folder that fails comes back as an error row and the other
     folders still answer.
     """
+    check_text("folder", folder)
+    check_text("query", query)
     crit = _criteria(query, since, unread_only)
     with open_box(account, folder=None) as box:
         if folder is not None:
@@ -320,6 +342,7 @@ def check_uid(uid: str) -> None:
 
 def _fetch_message(account: Account, uid: str, folder: str):
     check_uid(uid)
+    check_text("folder", folder)
     with open_box(account, folder=folder) as box:
         return next(iter(box.fetch(AND(uid=uid), mark_seen=False, bulk=False, limit=1)), None)
 
