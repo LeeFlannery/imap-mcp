@@ -155,18 +155,20 @@ No clone needed. [uvx](https://docs.astral.sh/uv/guides/tools/) installs a
 tagged release into a cached, throwaway environment and runs it:
 
 ```sh
-uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.1.0 imap-mcp
+uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.0 imap-mcp
 ```
 
 Run this way, the server has no project folder to find `accounts.toml` in,
-so `IMAP_MCP_ACCOUNTS` must hold the **absolute** path to your config. The
-password variables still need to be set, exactly as above.
+so it reads `~/.config/imap-mcp/accounts.toml` (or
+`$XDG_CONFIG_HOME/imap-mcp/accounts.toml`). Keep your config there, or point
+`IMAP_MCP_ACCOUNTS` at its absolute path as below. The password variables
+still need to be set, exactly as above.
 
 Pinned in Claude Code:
 
 ```sh
 claude mcp add --env IMAP_MCP_ACCOUNTS=/Users/you/.config/imap-mcp/accounts.toml \
-  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.1.0 imap-mcp
+  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.0 imap-mcp
 ```
 
 Or in any client's JSON config:
@@ -176,7 +178,7 @@ Or in any client's JSON config:
   "mcpServers": {
     "imap": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.1.0", "imap-mcp"],
+      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.2.0", "imap-mcp"],
       "env": {"IMAP_MCP_ACCOUNTS": "/Users/you/.config/imap-mcp/accounts.toml"}
     }
   }
@@ -222,8 +224,22 @@ Both return compact rows:
 {"account": "personal", "folder": "INBOX", "id": "4711",
  "message_id": "<20260703091244.1234@hetzner.com>", "from": "billing@hetzner.com",
  "to": ["you@example.com"], "subject": "Invoice 2026-07",
- "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July..."}
+ "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July...",
+ "has_attachments": true, "attachments_truncated": false,
+ "attachments": [{"index": 0, "filename": "invoice.pdf", "content_type": "application/pdf",
+                  "encoded_size": 48213}]}
 ```
+
+`has_attachments` and `attachments` come from the server's BODYSTRUCTURE: one
+extra metadata request per folder for every 50 rows, which never marks anything
+read. Each attachment's `index` is the one `get_email` and `save_attachment`
+use for that message. `encoded_size` is the size on the wire in bytes; base64
+makes it about a third larger than the file `get_email` reports in `size`.
+Inline images without a file name (signature logos, pictures in the body) are
+not listed. At most 20 are listed per row; `attachments_truncated` is `true`
+when there were more. If the structure can't be read for a message,
+`has_attachments` is `null` and `attachments` is empty: unknown, not "none".
+Error rows have no attachment fields.
 
 **`get_email(account, id, folder)`** one full message by the `id` and
 `folder` from the same row. Both are required: IMAP UIDs are per folder, so an
@@ -237,7 +253,9 @@ Reading it does not mark it read.
 file path, so the client can read it with its own file tools (PDFs, images,
 ...). Disabled unless that variable is set. Attachments larger than
 `IMAP_MCP_ATTACHMENT_MAX_MB` (default 25) are refused and nothing is written. Files land only in that directory, with a
-cleaned name prefixed by account, folder, id and index; nothing is opened or
+cleaned name prefixed by account, folder, id and index, joined with `~` (a
+folder or account name that had to be shortened or cleaned also gets a short
+hash, so two attachments never share a file name); nothing is opened or
 executed.
 
 Dates are ISO (`YYYY-MM-DD`); `since` filters everywhere; `limit` applies per
@@ -263,11 +281,10 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 - **`status: "unreachable: MailboxLoginError"`** on Gmail/iCloud/Yahoo: you're
   using the account password; these providers require an app password (see
   cheat sheet).
-- **Config not found**: the server looks for `accounts.toml` next to
-  `pyproject.toml`, or wherever `IMAP_MCP_ACCOUNTS` points. Installed with
-  `uvx` (or any other way than running from a clone), there is no
-  `pyproject.toml` to sit next to, so set `IMAP_MCP_ACCOUNTS` to an absolute
-  path.
+- **Config not found**: the server reads `IMAP_MCP_ACCOUNTS` if it is set;
+  otherwise `accounts.toml` next to `pyproject.toml` when run from a clone,
+  then `~/.config/imap-mcp/accounts.toml`. The error names every path it
+  tried. Set `IMAP_MCP_ACCOUNTS` to an absolute path to skip the guessing.
 
 ## Development
 
@@ -275,12 +292,24 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-100 tests, no network: the IMAP layer is faked. The suite locks in the
+240 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get into `main`.
+
+## Contributors
+
+Thanks to the people who have made imap-mcp better:
+
+- [Matthijs (@empewoow)](https://github.com/empewoow): searching every
+  folder, read-only folder access and the opt-in audit log
+  ([#3](https://github.com/LeeFlannery/imap-mcp/pull/3)), and listing and
+  saving attachments ([#4](https://github.com/LeeFlannery/imap-mcp/pull/4)).
+- [Guillermo B (@kikenandez)](https://github.com/kikenandez): attachment
+  metadata on `list_emails` and `search_emails` rows
+  ([#5](https://github.com/LeeFlannery/imap-mcp/pull/5)).
 
 ## License
 

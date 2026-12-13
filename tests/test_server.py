@@ -1,6 +1,7 @@
 import datetime as dt
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from imap_mcp import imap, server
 
@@ -228,16 +229,16 @@ def test_disabled_account_is_refused(config, monkeypatch, tmp_path):
     monkeypatch.setattr(imap, "fetch_one", lambda *a: called.append(a))
     monkeypatch.setattr(imap, "list_folders", lambda *a: called.append(a))
     assert "disabled" in server.save_attachment("off", "42", 0, "INBOX")["error"]
-    with pytest.raises(PermissionError):
+    with pytest.raises(ToolError, match="PermissionError: account 'off' is disabled"):
         server.get_email("off", "42", "INBOX")
-    with pytest.raises(PermissionError):
+    with pytest.raises(ToolError, match="PermissionError: account 'off' is disabled"):
         server.list_folders("off")
     assert called == []
 
 
 def test_get_email_rejects_uid_ranges(config, monkeypatch):
     monkeypatch.setattr(imap, "fetch_one", lambda *a: pytest.fail("must not fetch"))
-    with pytest.raises(ValueError, match="numeric"):
+    with pytest.raises(ToolError, match="ValueError: id must be a single numeric IMAP UID"):
         server.get_email("alpha", "1:*", "INBOX")
 
 
@@ -264,9 +265,9 @@ def test_disabled_account_is_refused_and_audited(config, monkeypatch, tmp_path):
     monkeypatch.setenv("IMAP_MCP_AUDIT_LOG", str(log))
     monkeypatch.setattr(imap, "fetch_one", lambda *a: pytest.fail("must not fetch"))
     monkeypatch.setattr(imap, "list_folders", lambda *a: pytest.fail("must not log in"))
-    with pytest.raises(PermissionError, match="disabled"):
+    with pytest.raises(ToolError, match="disabled"):
         server.get_email("off", "42", "INBOX")
-    with pytest.raises(PermissionError, match="disabled"):
+    with pytest.raises(ToolError, match="disabled"):
         server.list_folders("off")
     lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert [e["messages"][0]["error"] for e in lines] == [

@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Tests only read the repository.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -12,8 +16,10 @@ jobs:
       matrix:
         python-version: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v9.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
@@ -21,3 +27,23 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+
+  # Builds the sdist and the wheel the way the release workflow does, so a
+  # packaging break (a build-backend update, a missing file) shows up on the
+  # pull request instead of at the next tag. The wheel is then installed on
+  # its own, away from the checkout, to check the package imports.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          python-version: "3.13"
+      - run: uv build --out-dir dist
+      - name: Import the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: >-
+          uv run --isolated --no-project --with "$GITHUB_WORKSPACE"/dist/*.whl
+          python -c "import imap_mcp, importlib.metadata as m; print(m.version('imap-mcp'))"
