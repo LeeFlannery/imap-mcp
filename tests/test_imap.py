@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,10 +35,14 @@ class FakeMailBox:
 
     instances = []
     messages = []
+    bodystructures = {}  # uid or (folder, uid) -> raw BODYSTRUCTURE text, or an Exception
+    bodystructure_status = "OK"
     folders = [("INBOX", ())]
     failing = set()
 
     def __init__(self, host, port=993):
+        self.client = SimpleNamespace(uid=self.uid_fetch)
+        self.uid_calls = []
         self.host = host
         self.port = port
         self.login_args = None
@@ -63,6 +68,28 @@ class FakeMailBox:
         self.fetches.append((self.current, kwargs))
         return iter(msgs)
 
+    def uid_fetch(self, command, uids, parts):
+        self.uid_calls.append((command, uids, parts))
+        assert command == "FETCH"
+        # Only metadata may be requested: no body part, nothing that could set \\Seen.
+        assert parts == "(UID BODYSTRUCTURE)"
+        return self.bodystructure_fetch(uids)
+
+    def bodystructure_fetch(self, uids):
+        if FakeMailBox.bodystructure_status != "OK":
+            return FakeMailBox.bodystructure_status, [b"fetch refused"]
+        data = []
+        for i, uid in enumerate(uids.split(","), 1):
+            # Keyed by (folder, uid) where a test needs per-folder structures.
+            structure = FakeMailBox.bodystructures.get(
+                (self.current, uid), FakeMailBox.bodystructures.get(uid)
+            )
+            if isinstance(structure, Exception):
+                raise structure
+            if structure is not None:
+                data.append(f"{i} (UID {uid} BODYSTRUCTURE {structure})".encode())
+        return "OK", data or [None]
+
     def logout(self):
         self.logged_out = True
 
@@ -71,6 +98,8 @@ class FakeMailBox:
 def fake_mailbox(monkeypatch):
     FakeMailBox.instances = []
     FakeMailBox.messages = []
+    FakeMailBox.bodystructures = {}
+    FakeMailBox.bodystructure_status = "OK"
     FakeMailBox.folders = [("INBOX", ())]
     FakeMailBox.failing = set()
     monkeypatch.setattr(imap, "MailBox", FakeMailBox)
@@ -245,6 +274,24 @@ def test_fetch_rows_never_marks_seen(config, monkeypatch):
     assert kwargs["mark_seen"] is False
     assert kwargs["reverse"] is True
     assert kwargs["limit"] == 7
+
+
+def test_fetch_rows_searches_ascii_as_us_ascii(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg()]
+    imap.fetch_rows(accounts.get_account("alpha"), query="invoice")
+    assert FakeMailBox.instances[-1].fetch_kwargs["charset"] == "US-ASCII"
+
+
+def test_fetch_rows_searches_non_ascii_as_utf8(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg()]
+    imap.fetch_rows(accounts.get_account("alpha"), query="café")
+    box = FakeMailBox.instances[-1]
+    assert box.fetch_kwargs["charset"] == "UTF-8"
+    # The criteria the real MailBox would encode: no stray bytes, no line breaks.
+    encoded = str(box.fetch_criteria).encode("UTF-8")
+    assert b"\r" not in encoded and b"\n" not in encoded
 
 
 def test_fetch_rows_all_folders_merges_newest_first(config, monkeypatch):
@@ -463,10 +510,10 @@ def test_save_attachment_writes_inside_dir(config, monkeypatch, tmp_path):
     FakeMailBox.messages = [fake_msg(attachments=(att("x.txt"), att("../../evil.exe", b"MZ")))]
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 1, "Sent", dest)
 
-    path = dest / "alpha-Sent-42-1-evil.exe"
+    path = dest / "alpha~Sent~42~1~evil.exe"
     assert out["path"] == str(path.resolve())
     assert path.read_bytes() == b"MZ"
-    assert [p.name for p in dest.iterdir()] == ["alpha-Sent-42-1-evil.exe"]
+    assert [p.name for p in dest.iterdir()] == ["alpha~Sent~42~1~evil.exe"]
     assert (out["filename"], out["size"], out["index"]) == ("../../evil.exe", 2, 1)
     box = FakeMailBox.instances[-1]
     assert box.folder.selected == [("Sent", True)]
@@ -503,8 +550,9 @@ def test_save_attachment_keeps_account_and_full_folder(config, monkeypatch, tmp_
     FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf"),))]
     one = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "[Gmail]/Sent Mail", dest)
     two = imap.save_attachment(accounts.get_account("gmailish"), "42", 0, "[Gmail]/Sent Mail", dest)
-    assert Path(one["path"]).name == "alpha-_Gmail__Sent Mail-42-0-a.pdf"
-    assert Path(two["path"]).name == "gmailish-_Gmail__Sent Mail-42-0-a.pdf"
+    tag = hashlib.sha256(b"[Gmail]/Sent Mail").hexdigest()[:8]
+    assert Path(one["path"]).name == f"alpha~_Gmail__Sent Mail-{tag}~42~0~a.pdf"
+    assert Path(two["path"]).name == f"gmailish~_Gmail__Sent Mail-{tag}~42~0~a.pdf"
 
 
 def test_safe_filename_keeps_extension_when_truncating():
@@ -518,7 +566,70 @@ def test_save_attachment_long_folder_keeps_uid_and_index(config, monkeypatch, tm
     out = imap.save_attachment(
         accounts.get_account("alpha"), "42", 0, "F" * 300, tmp_path / "attachments"
     )
-    assert Path(out["path"]).name == "alpha-" + "F" * 60 + "-42-0-a.pdf"
+    tag = hashlib.sha256(b"F" * 300).hexdigest()[:8]
+    assert Path(out["path"]).name == f"alpha~{'F' * 51}-{tag}~42~0~a.pdf"
+
+
+def test_save_attachment_plain_folder_name_unchanged(config, monkeypatch, tmp_path):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf"),))]
+    out = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "Sent", tmp_path / "a")
+    assert Path(out["path"]).name == "alpha~Sent~42~0~a.pdf"
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        # Long folders that only differ past the 60-character cut.
+        ("Clients/" + "Acme Corporation " * 4 + "Q1", "Clients/" + "Acme Corporation " * 4 + "Q2"),
+        # Folders that clean to the same text.
+        ("Projects/2026", "Projects_2026"),
+        ("Re:Invoices", "Re?Invoices"),
+    ],
+)
+def test_save_attachment_similar_folders_do_not_overwrite(
+    config, monkeypatch, tmp_path, first, second
+):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    dest = tmp_path / "attachments"
+    acct = accounts.get_account("alpha")
+    FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"one"),))]
+    one = imap.save_attachment(acct, "42", 0, first, dest)
+    FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"two"),))]
+    two = imap.save_attachment(acct, "42", 0, second, dest)
+    assert one["path"] != two["path"]
+    assert Path(one["path"]).read_bytes() == b"one"
+    assert Path(two["path"]).read_bytes() == b"two"
+
+
+def test_save_attachment_dash_in_names_does_not_overwrite(config, monkeypatch, tmp_path):
+    """Plain names keep "-", so the parts are joined with a character no part
+    can hold: folder INBOX, uid 1, index 2, file "0-a.pdf" must not land on
+    folder INBOX-1, uid 2, index 0, file "a.pdf"."""
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    dest = tmp_path / "attachments"
+    acct = accounts.get_account("alpha")
+    FakeMailBox.messages = [fake_msg(uid="2", attachments=(att("a.pdf", b"one"),))]
+    one = imap.save_attachment(acct, "2", 0, "INBOX-1", dest)
+    FakeMailBox.messages = [
+        fake_msg(uid="1", attachments=(att("x"), att("y"), att("0-a.pdf", b"two")))
+    ]
+    two = imap.save_attachment(acct, "1", 2, "INBOX", dest)
+    assert one["path"] != two["path"]
+    assert Path(one["path"]).read_bytes() == b"one"
+    assert Path(two["path"]).read_bytes() == b"two"
+
+
+def test_name_sep_is_never_kept_in_a_part():
+    assert imap._name_part(imap.NAME_SEP, 40) != imap.NAME_SEP
+    assert imap.NAME_SEP not in imap.safe_filename(f"a{imap.NAME_SEP}b.pdf")
+
+
+def test_name_part_stays_within_length():
+    for text in ("x" * 500, "é" * 500, "a/b" * 100):
+        part = imap._name_part(text, 60)
+        assert len(part) <= 60
+        assert part.isascii()
 
 
 @pytest.mark.parametrize("uid", ["1:*", "*", "42,43", "", "-1", "4 2", "²", "١٢"])
@@ -546,12 +657,12 @@ def test_save_attachment_replaces_existing_link(config, monkeypatch, tmp_path):
     dest.mkdir()
     outside = tmp_path / "important.txt"
     outside.write_bytes(b"keep me")
-    os.link(outside, dest / "alpha-INBOX-42-0-a.pdf")
+    os.link(outside, dest / "alpha~INBOX~42~0~a.pdf")
     FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"new"),))]
     imap.save_attachment(accounts.get_account("alpha"), "42", 0, "INBOX", dest)
     assert outside.read_bytes() == b"keep me"
-    assert (dest / "alpha-INBOX-42-0-a.pdf").read_bytes() == b"new"
-    assert [p.name for p in dest.iterdir()] == ["alpha-INBOX-42-0-a.pdf"]  # no temp left
+    assert (dest / "alpha~INBOX~42~0~a.pdf").read_bytes() == b"new"
+    assert [p.name for p in dest.iterdir()] == ["alpha~INBOX~42~0~a.pdf"]  # no temp left
 
 
 RAW_EML = (
@@ -585,7 +696,7 @@ def test_save_unnamed_attachment_gets_a_name(config, monkeypatch, tmp_path):
     real = MailMessage.from_bytes(RAW_EML)
     FakeMailBox.messages = [fake_msg(attachments=tuple(real.attachments))]
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 1, "INBOX", tmp_path / "a")
-    assert Path(out["path"]).name == "alpha-INBOX-42-1-attachment"
+    assert Path(out["path"]).name == "alpha~INBOX~42~1~attachment"
     assert Path(out["path"]).read_bytes().startswith(b"\x89PNG")
 
 
@@ -598,13 +709,13 @@ def test_save_attachment_replaces_symlink_instead_of_following(config, monkeypat
     other = dest / "other.txt"
     other.write_bytes(b"keep me")
     try:
-        os.symlink(other, dest / "alpha-INBOX-42-0-a.pdf")
+        os.symlink(other, dest / "alpha~INBOX~42~0~a.pdf")
     except OSError:
         pytest.skip("creating symlinks needs extra rights on this system")
     FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"new"),))]
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "INBOX", dest)
     assert other.read_bytes() == b"keep me"
-    assert Path(out["path"]).name == "alpha-INBOX-42-0-a.pdf"
+    assert Path(out["path"]).name == "alpha~INBOX~42~0~a.pdf"
     assert not Path(out["path"]).is_symlink()
 
 
@@ -617,3 +728,342 @@ def test_save_attachment_over_limit_writes_nothing(config, monkeypatch, tmp_path
     assert not dest.exists()
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "INBOX", dest, 11)
     assert out["size"] == 11
+
+
+PDF_PART = (
+    '("APPLICATION" "PDF" ("NAME" "q3.pdf") NIL NIL "BASE64" 2048 NIL '
+    '("ATTACHMENT" ("FILENAME" "q3.pdf")) NIL NIL)'
+)
+TEXT_PART = '("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 12 1 NIL NIL NIL)'
+
+
+def test_rows_report_attachments_from_bodystructure(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42"), fake_msg(uid="43"), fake_msg(uid="44")]
+    FakeMailBox.bodystructures = {
+        "42": f'({TEXT_PART} {PDF_PART} "MIXED" NIL NIL NIL)',
+        "43": TEXT_PART,
+        # "44": the server returned nothing for this UID
+    }
+    rows = {r["id"]: r for r in imap.fetch_rows(accounts.get_account("alpha"))}
+    assert rows["42"]["has_attachments"] is True
+    assert rows["42"]["attachments"] == [
+        {"index": 0, "filename": "q3.pdf", "content_type": "application/pdf", "encoded_size": 2048}
+    ]
+    assert rows["42"]["attachments_truncated"] is False
+    assert rows["43"]["has_attachments"] is False and rows["43"]["attachments"] == []
+    # Absent from the reply: unknown (null), never "no attachments".
+    assert rows["44"]["has_attachments"] is None and rows["44"]["attachments"] == []
+
+
+def test_attachment_lookup_is_one_metadata_fetch_and_reads_no_content(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42"), fake_msg(uid="43")]
+    imap.fetch_rows(accounts.get_account("alpha"))
+    box = FakeMailBox.instances[-1]
+    assert box.uid_calls == [("FETCH", "42,43", "(UID BODYSTRUCTURE)")]
+    assert box.fetch_kwargs["mark_seen"] is False
+
+
+def test_attachment_lookup_is_chunked(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid=str(n)) for n in range(1, 101)]
+    imap.fetch_rows(accounts.get_account("alpha"), limit=100)
+    calls = FakeMailBox.instances[-1].uid_calls
+    assert [len(c[1].split(",")) for c in calls] == [50, 50]
+
+
+def test_no_messages_means_no_attachment_fetch(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    assert imap.fetch_rows(accounts.get_account("alpha")) == []
+    assert FakeMailBox.instances[-1].uid_calls == []
+
+
+def test_malformed_bodystructure_does_not_break_the_list(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+    FakeMailBox.bodystructures = {"42": '(("TEXT" "PLAIN"'}
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert row["has_attachments"] is None and row["attachments"] == []
+    assert row["subject"] == "Hello"
+
+
+@pytest.mark.parametrize("failure", [("NO", "refused"), ("BAD", "unsupported")])
+def test_refused_bodystructure_fetch_does_not_break_the_list(config, monkeypatch, failure):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+    FakeMailBox.bodystructure_status = failure[0]
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert row["has_attachments"] is None and row["attachments"] == []
+    assert row["subject"] == "Hello"
+
+
+def test_bodystructure_protocol_error_does_not_break_the_list(config, monkeypatch):
+    import imaplib
+
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+    FakeMailBox.bodystructures = {"42": imaplib.IMAP4.error("server hiccup")}
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert row["has_attachments"] is None and row["attachments"] == []
+
+
+def test_failed_chunk_is_unknown_only_for_its_own_uids(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid=str(n)) for n in range(1, 101)]
+    FakeMailBox.bodystructures = {
+        str(n): f'({TEXT_PART} {PDF_PART} "MIXED" NIL NIL NIL)' for n in range(1, 101)
+    }
+    original = FakeMailBox.bodystructure_fetch
+
+    first_uid_of_first_chunk = None
+
+    def record_then_fail(self, uids):
+        nonlocal first_uid_of_first_chunk
+        if first_uid_of_first_chunk is None:
+            first_uid_of_first_chunk = uids
+            return original(self, uids)
+        return "NO", [b"refused"]
+
+    monkeypatch.setattr(FakeMailBox, "bodystructure_fetch", record_then_fail)
+    rows = imap.fetch_rows(accounts.get_account("alpha"), limit=100)
+    first_chunk = set(first_uid_of_first_chunk.split(","))
+    assert len(first_chunk) == 50
+    for r in rows:
+        if r["id"] in first_chunk:
+            assert r["has_attachments"] is True
+        else:
+            assert r["has_attachments"] is None and r["attachments"] == []
+
+
+def test_read_structure_without_attachments_is_false_not_null(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+    FakeMailBox.bodystructures = {"42": TEXT_PART}
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert row["has_attachments"] is False and row["attachments"] == []
+
+
+def test_search_rows_carry_attachments_too(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+    FakeMailBox.bodystructures = {"42": f'({TEXT_PART} {PDF_PART} "MIXED" NIL NIL NIL)'}
+    row = imap.fetch_rows(accounts.get_account("alpha"), query="invoice")[0]
+    assert row["has_attachments"] is True
+
+
+def test_all_folders_attachment_lookup_is_per_folder_after_trim(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [("INBOX", ()), ("Sent", ())]
+    # Same UID in both folders: two different messages.
+    FakeMailBox.messages = {
+        "INBOX": [msg_on("7", 3, mid="<in7@x>"), msg_on("1", 1, mid="<in1@x>")],
+        "Sent": [msg_on("7", 2, mid="<sent7@x>")],
+    }
+    FakeMailBox.bodystructures = {
+        ("INBOX", "7"): f'({TEXT_PART} {PDF_PART} "MIXED" NIL NIL NIL)',
+        ("Sent", "7"): TEXT_PART,
+    }
+    rows = imap.fetch_rows(accounts.get_account("alpha"), folder=None, limit=2)
+
+    got = {(r["folder"], r["id"]): r["has_attachments"] for r in rows}
+    assert got == {("INBOX", "7"): True, ("Sent", "7"): False}
+    calls = FakeMailBox.instances[-1].uid_calls
+    # Only the trimmed rows are looked up (INBOX 1 was cut), one folder per call.
+    assert [c[1] for c in calls] == ["7", "7"]
+
+
+def test_all_folders_error_rows_get_no_attachment_fields(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [("INBOX", ()), ("Broken", ())]
+    FakeMailBox.failing = {"Broken"}
+    FakeMailBox.messages = {"INBOX": [msg_on("1", 1)]}
+    rows = imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+    err = next(r for r in rows if "error" in r)
+    assert "has_attachments" not in err
+    ok = next(r for r in rows if "error" not in r)
+    assert ok["has_attachments"] is None and ok["attachments"] == []
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionResetError("peer reset"), TimeoutError("timed out"), "abort"]
+)
+def test_dropped_connection_during_lookup_does_not_break_a_folder_list(config, monkeypatch, error):
+    import imaplib
+
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid=str(n)) for n in range(1, 101)]
+    exc = imaplib.IMAP4.abort("socket error: EOF") if error == "abort" else error
+    FakeMailBox.bodystructures = {"1": exc}
+    rows = imap.fetch_rows(accounts.get_account("alpha"), limit=100)
+    assert len(rows) == 100
+    assert all(r["has_attachments"] is None and r["attachments"] == [] for r in rows)
+    # The connection is gone: the second chunk is not even tried.
+    assert len(FakeMailBox.instances[-1].uid_calls) == 1
+
+
+def test_dropped_connection_during_lookup_does_not_break_an_all_folders_search(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = {"INBOX": [msg_on("1", 1)]}
+    FakeMailBox.bodystructures = {"1": ConnectionResetError("peer reset")}
+    rows = imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+    assert [(r["id"], r["has_attachments"]) for r in rows] == [("1", None)]
+
+
+def test_lookup_runs_on_a_read_only_selected_folder(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [("INBOX", ()), ("Sent", ())]
+    FakeMailBox.messages = {"INBOX": [msg_on("1", 2)], "Sent": [msg_on("2", 1)]}
+    imap.fetch_rows(accounts.get_account("alpha"), folder="Sent")
+    imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+    for box in FakeMailBox.instances[-2:]:
+        assert box.uid_calls
+        assert all(readonly for _, readonly in box.folder.selected)
+
+
+def test_imaplib_literal_reply_reaches_the_row(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+
+    def literal_reply(self, uids):
+        return "OK", [
+            (b'1 (UID 42 BODYSTRUCTURE ("APPLICATION" "PDF" ("NAME" {7}', b"lit.pdf"),
+            b') NIL NIL "BASE64" 10 NIL ("ATTACHMENT" NIL) NIL NIL))',
+        ]
+
+    monkeypatch.setattr(FakeMailBox, "bodystructure_fetch", literal_reply)
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert [a["filename"] for a in row["attachments"]] == ["lit.pdf"]
+
+
+def test_rows_flag_a_truncated_attachment_list(config, monkeypatch):
+    from imap_mcp.bodystructure import MAX_ATTACHMENTS
+
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+    many = " ".join(PDF_PART for _ in range(MAX_ATTACHMENTS + 1))
+    FakeMailBox.bodystructures = {"42": f'({TEXT_PART} {many} "MIXED" NIL NIL NIL)'}
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert len(row["attachments"]) == MAX_ATTACHMENTS
+    assert row["attachments_truncated"] is True
+
+
+# --- Rows and get_email must agree on every attachment's index -----------------------------
+
+
+def _q(value) -> str:
+    if value is None:
+        return "NIL"
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _plist(pairs) -> str:
+    from urllib.parse import quote
+
+    # The stdlib hands back RFC 2231 values as (charset, language, raw bytes read as
+    # latin-1); send them as the server would, percent-encoded under name*.
+    pairs = [
+        (f"{k}*", f"{v[0]}'{v[1]}'{quote(v[2], encoding='latin-1')}")
+        if isinstance(v, tuple)
+        else (k, v)
+        for k, v in pairs
+        if v != ""
+    ]
+    return "(" + " ".join(f"{_q(k)} {_q(v)}" for k, v in pairs) + ")" if pairs else "NIL"
+
+
+def _bodystructure(part) -> str:
+    """What an IMAP server would send as BODYSTRUCTURE for a stdlib message."""
+    if part.get_content_maintype() == "multipart":
+        kids = " ".join(_bodystructure(p) for p in part.get_payload())
+        return f"({kids} {_q(part.get_content_subtype().upper())} NIL NIL NIL NIL)"
+    kind, sub = part.get_content_maintype().upper(), part.get_content_subtype().upper()
+    params = _plist((part.get_params() or [])[1:])
+    enc = _q(part.get("Content-Transfer-Encoding", "7BIT").upper())
+    cid = _q(part.get("Content-ID"))
+    disp = part.get_params(header="content-disposition")
+    disp = f"({_q(disp[0][0].upper())} {_plist(disp[1:])})" if disp else "NIL"
+    if kind == "MESSAGE" and sub == "RFC822":
+        inner = part.get_payload(0)
+        size = len(inner.as_bytes())
+        envelope = "(" + " ".join(["NIL"] * 10) + ")"
+        body = _bodystructure(inner)
+        basic = f"{_q(kind)} {_q(sub)} {params} {cid} NIL {enc} {size}"
+        return f"({basic} {envelope} {body} 1 NIL {disp} NIL NIL)"
+    payload = part.get_payload()
+    size = len(payload.encode())
+    lines = f" {payload.count(chr(10)) + 1}" if kind == "TEXT" else ""
+    return f"({_q(kind)} {_q(sub)} {params} {cid} NIL {enc} {size}{lines} NIL {disp} NIL NIL)"
+
+
+def _parity_messages():
+    from email.message import EmailMessage
+    from email.mime.application import MIMEApplication
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    # Body, a cid-only inline image, an invite, a PDF, a forwarded mail holding a PDF.
+    m = EmailMessage()
+    m.set_content("hi")
+    m.add_related(b"\x89PNG", maintype="image", subtype="png", cid="<sig1>")
+    m.add_attachment("BEGIN:VCALENDAR", subtype="calendar", filename="invite.ics")
+    m.add_attachment(b"%PDF" * 100, maintype="application", subtype="pdf", filename="big.pdf")
+    inner = EmailMessage()
+    inner.set_content("x")
+    inner.add_attachment(b"%PDF", maintype="application", subtype="pdf", filename="inner.pdf")
+    m.add_attachment(inner)
+    yield m
+
+    # Outlook style: alternative body + related signature logo with a name, then a PDF.
+    o = EmailMessage()
+    o.set_content("plain")
+    o.add_alternative("<p>html</p>", subtype="html")
+    o.get_payload()[1].add_related(
+        b"\x89PNG",
+        maintype="image",
+        subtype="png",
+        cid="<image001.png@01D>",
+        filename="image001.png",
+        disposition="inline",
+    )
+    o.add_attachment(b"%PDF", maintype="application", subtype="pdf", filename="q3.pdf")
+    yield o
+
+    # Calendar part named only in Content-Type, an attachment with no name and no
+    # Content-ID, and a zip with an RFC 2231 name.
+    c = MIMEMultipart("mixed")
+    c.attach(MIMEText("body"))
+    ics = MIMEText("BEGIN:VCALENDAR", "calendar")
+    ics.set_param("name", "invite.ics")
+    c.attach(ics)
+    bare = MIMEApplication(b"PK")
+    bare.add_header("Content-Disposition", "attachment")
+    c.attach(bare)
+    z = MIMEApplication(b"PK", "zip")
+    z.add_header("Content-Disposition", "attachment", filename=("utf-8", "", "résumé.zip"))
+    c.attach(z)
+    yield c
+
+    # A message that is nothing but one named PDF.
+    s = MIMEApplication(b"%PDF", "pdf")
+    s.add_header("Content-Disposition", "attachment", filename="only.pdf")
+    yield s
+
+
+@pytest.mark.parametrize("msg", list(_parity_messages()), ids=["mixed", "outlook", "odd", "single"])
+def test_row_attachments_match_get_email_index_for_index(msg):
+    from imap_tools import MailMessage
+
+    from imap_mcp.bodystructure import parse_sexp, summarize
+
+    listed = imap._attachment_list(MailMessage.from_bytes(msg.as_bytes()))
+    reported = summarize(parse_sexp(_bodystructure(msg))).attachments
+    assert reported, "every parity message has at least one attachment"
+    for a in reported:
+        twin = listed[a["index"]]
+        assert (a["filename"], a["content_type"]) == (twin["filename"], twin["content_type"])
+    # Every named non-text part get_email lists is reported too.
+    expected = {
+        a["index"] for a in listed if a["filename"] and not a["content_type"].startswith("text/")
+    }
+    assert expected <= {a["index"] for a in reported}

@@ -222,8 +222,22 @@ Both return compact rows:
 {"account": "personal", "folder": "INBOX", "id": "4711",
  "message_id": "<20260703091244.1234@hetzner.com>", "from": "billing@hetzner.com",
  "to": ["you@example.com"], "subject": "Invoice 2026-07",
- "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July..."}
+ "date": "2026-07-03T09:12:44+00:00", "unread": true, "snippet": "Your invoice for July...",
+ "has_attachments": true, "attachments_truncated": false,
+ "attachments": [{"index": 0, "filename": "invoice.pdf", "content_type": "application/pdf",
+                  "encoded_size": 48213}]}
 ```
+
+`has_attachments` and `attachments` come from the server's BODYSTRUCTURE: one
+extra metadata request per folder for every 50 rows, which never marks anything
+read. Each attachment's `index` is the one `get_email` and `save_attachment`
+use for that message. `encoded_size` is the size on the wire in bytes; base64
+makes it about a third larger than the file `get_email` reports in `size`.
+Inline images without a file name (signature logos, pictures in the body) are
+not listed. At most 20 are listed per row; `attachments_truncated` is `true`
+when there were more. If the structure can't be read for a message,
+`has_attachments` is `null` and `attachments` is empty: unknown, not "none".
+Error rows have no attachment fields.
 
 **`get_email(account, id, folder)`** one full message by the `id` and
 `folder` from the same row. Both are required: IMAP UIDs are per folder, so an
@@ -237,7 +251,9 @@ Reading it does not mark it read.
 file path, so the client can read it with its own file tools (PDFs, images,
 ...). Disabled unless that variable is set. Attachments larger than
 `IMAP_MCP_ATTACHMENT_MAX_MB` (default 25) are refused and nothing is written. Files land only in that directory, with a
-cleaned name prefixed by account, folder, id and index; nothing is opened or
+cleaned name prefixed by account, folder, id and index, joined with `~` (a
+folder or account name that had to be shortened or cleaned also gets a short
+hash, so two attachments never share a file name); nothing is opened or
 executed.
 
 Dates are ISO (`YYYY-MM-DD`); `since` filters everywhere; `limit` applies per
@@ -275,7 +291,7 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-109 tests, no network: the IMAP layer is faked. The suite locks in the
+240 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
@@ -292,7 +308,7 @@ Thanks to the people who have made imap-mcp better:
   saving attachments ([#4](https://github.com/LeeFlannery/imap-mcp/pull/4)).
 - [Guillermo B (@kikenandez)](https://github.com/kikenandez): attachment
   metadata on `list_emails` and `search_emails` rows
-  ([#5](https://github.com/LeeFlannery/imap-mcp/pull/5), in progress).
+  ([#5](https://github.com/LeeFlannery/imap-mcp/pull/5)).
 
 ## License
 

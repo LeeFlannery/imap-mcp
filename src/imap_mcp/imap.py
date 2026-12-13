@@ -8,6 +8,8 @@ imap-tools issues BODY.PEEK and reading a message never sets the \\Seen flag.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import imaplib
 import os
 import re
 import tempfile
@@ -19,6 +21,7 @@ from pathlib import Path
 from imap_tools import AND, OR, MailBox
 
 from .accounts import Account
+from .bodystructure import Summary, attachments_from_fetch
 
 # Folders with these flags cannot be selected (containers, placeholders).
 # IMAP flags are case-insensitive, so all flag checks compare lowercase.
@@ -46,11 +49,40 @@ _EPOCH = dt.datetime.min.replace(tzinfo=dt.UTC)
 # Characters kept in saved attachment file names; everything else becomes "_".
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._() -]")
 
+# Joins the parts of a saved attachment's file name. It is not a kept
+# character, so it never appears inside a part.
+NAME_SEP = "~"
+
+# UIDs per BODYSTRUCTURE lookup on list/search rows.
+ATTACHMENT_FETCH_CHUNK = 50
+
+# C0 controls, DEL and C1 controls. imap-tools quotes search values but passes
+# CR and LF through, so a line break in a query would end the IMAP command and
+# start a new one, written by whoever wrote the value (for example a prompt
+# injected through an email the client just read). Folder names are already
+# safe (imap-tools sends them as modified UTF-7, which encodes control
+# characters); they are checked too, as a backstop.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def check_text(field: str, value: str | None) -> None:
+    """Reject a caller-supplied string bound for the IMAP server if it holds a
+    control character (line breaks, NUL, tabs and the like)."""
+    if value is None:
+        return
+    found = _CONTROL_CHARS.search(value)
+    if found:
+        raise ValueError(
+            f"{field} must not contain control characters such as line breaks"
+            f" (found {found.group()!r})"
+        )
+
 
 @contextmanager
 def open_box(account: Account, folder: str | None = "INBOX") -> Iterator[MailBox]:
     """Yield a logged-in mailbox with `folder` selected read-only (None selects
     nothing). Raises on failure."""
+    check_text("folder", folder)
     pw = account.password()
     if not pw:
         raise RuntimeError(f"no password for {account.key} (env {account.password_env} unset)")
@@ -144,6 +176,31 @@ def row(msg, account_key: str, folder: str = "INBOX") -> dict:
     }
 
 
+def _attachments_by_uid(box: MailBox, uids: list[str]) -> dict[str, Summary | None]:
+    """Attachment metadata from BODYSTRUCTURE only: no part content, no \\Seen.
+
+    A refused or failed lookup leaves those messages' attachments unknown (None, reported as
+    null); it never fails the listing. A dropped connection ends the lookup, since every
+    later chunk would fail the same way.
+    """
+    found: dict[str, Summary | None] = {}
+    for start in range(0, len(uids), ATTACHMENT_FETCH_CHUNK):
+        chunk = ",".join(uids[start : start + ATTACHMENT_FETCH_CHUNK])
+        try:
+            status, data = box.client.uid("FETCH", chunk, "(UID BODYSTRUCTURE)")
+        except (imaplib.IMAP4.abort, OSError):
+            break
+        except imaplib.IMAP4.error:
+            continue
+        if status != "OK":
+            continue
+        for uid, summary in attachments_from_fetch(data).items():
+            # A stray reply for a UID from an earlier chunk never erases what was read.
+            if summary is not None or uid not in found:
+                found[uid] = summary
+    return found
+
+
 def _criteria(query: str | None, since: dt.date | None, unread_only: bool):
     parts = []
     if query:
@@ -157,12 +214,19 @@ def _criteria(query: str | None, since: dt.date | None, unread_only: bool):
     return AND(*parts) if len(parts) > 1 else parts[0]
 
 
+def _charset(crit) -> str:
+    """SEARCH charset: US-ASCII, which every server supports, unless the
+    criteria hold other characters (a query such as "café"), then UTF-8."""
+    return "US-ASCII" if str(crit).isascii() else "UTF-8"
+
+
 def _fetch_folder(
     box: MailBox, account_key: str, folder: str, crit, limit: int, headers_only: bool = False
 ) -> list[dict]:
     box.folder.set(folder, readonly=True)
     msgs = box.fetch(
         crit,
+        charset=_charset(crit),
         limit=limit,
         reverse=True,  # newest first
         mark_seen=False,  # BODY.PEEK -- never touch \Seen
@@ -172,19 +236,48 @@ def _fetch_folder(
     return [row(m, account_key, folder) for m in msgs]
 
 
-def _fill_snippets(box: MailBox, rows: list[dict]) -> None:
-    """Fetch bodies only for the rows that survived the trim, to set snippets."""
+def _fill_trimmed_rows(box: MailBox, rows: list[dict]) -> None:
+    """For the rows that survived the trim, fetch bodies to set snippets and
+    read BODYSTRUCTURE to set attachments, one folder at a time: UIDs are only
+    unique within a folder."""
     by_folder: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
+        _set_unknown_attachments(r)
         by_folder[r["folder"]].append(r)
     for folder, folder_rows in by_folder.items():
-        with suppress(Exception):  # rows keep an empty snippet on failure
+        try:
             box.folder.set(folder, readonly=True)
+        except Exception:  # noqa: BLE001 -- rows keep empty snippet, unknown attachments
+            continue
+        with suppress(Exception):  # rows keep an empty snippet on failure
             uids = [r["id"] for r in folder_rows]
             msgs = box.fetch(AND(uid=uids), mark_seen=False, bulk=True)
             snippets = {m.uid: _snippet(m) for m in msgs}
             for r in folder_rows:
                 r["snippet"] = snippets.get(r["id"], "")
+        _set_attachments(box, folder_rows)
+
+
+def _set_unknown_attachments(r: dict) -> None:
+    r["has_attachments"] = None
+    r["attachments"] = []
+    r["attachments_truncated"] = False
+
+
+def _set_attachments(box: MailBox, rows: list[dict]) -> None:
+    """Set has_attachments/attachments/attachments_truncated on rows from the
+    selected folder, from BODYSTRUCTURE. Rows the lookup could not read stay
+    unknown (has_attachments null); a failure here never fails the listing."""
+    for r in rows:
+        _set_unknown_attachments(r)
+    with suppress(Exception):
+        found = _attachments_by_uid(box, [r["id"] for r in rows if r["id"]])
+        for r in rows:
+            summary = found.get(r["id"])
+            if summary is not None:
+                r["has_attachments"] = bool(summary.attachments)
+                r["attachments"] = summary.attachments
+                r["attachments_truncated"] = summary.truncated
 
 
 def _inbox_first(r: dict) -> int:
@@ -222,10 +315,14 @@ def fetch_rows(
     those rows. A folder that fails comes back as an error row and the other
     folders still answer.
     """
+    check_text("folder", folder)
+    check_text("query", query)
     crit = _criteria(query, since, unread_only)
     with open_box(account, folder=None) as box:
         if folder is not None:
-            return _fetch_folder(box, account.key, folder, crit, limit)
+            rows = _fetch_folder(box, account.key, folder, crit, limit)
+            _set_attachments(box, rows)
+            return rows
         rows: list[dict] = []
         errors: list[dict] = []
         for name in _search_folders(box):
@@ -240,7 +337,7 @@ def fetch_rows(
         rows = _dedupe(rows)
         rows.sort(key=date_key, reverse=True)
         rows = rows[:limit]
-        _fill_snippets(box, rows)
+        _fill_trimmed_rows(box, rows)
     return rows + errors
 
 
@@ -259,13 +356,23 @@ def check_uid(uid: str) -> None:
 
 def _fetch_message(account: Account, uid: str, folder: str):
     check_uid(uid)
+    check_text("folder", folder)
     with open_box(account, folder=folder) as box:
         return next(iter(box.fetch(AND(uid=uid), mark_seen=False, bulk=False, limit=1)), None)
 
 
 def _name_part(text: str, max_len: int) -> str:
-    """One piece of a file name: unsafe characters (including / and \\) become _."""
-    return _UNSAFE_NAME_CHARS.sub("_", text)[:max_len]
+    """One piece of a file name: unsafe characters (including / and \\) become _.
+
+    When cleaning or truncating changes the text, a short hash of the original
+    is appended, so two long folder names that share a start (or names like
+    "a/b" and "a_b") never map to the same file name and overwrite each other.
+    """
+    cleaned = _UNSAFE_NAME_CHARS.sub("_", text)
+    if cleaned == text and len(text) <= max_len:
+        return text
+    tag = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return f"{cleaned[: max_len - len(tag) - 1]}-{tag}"
 
 
 def safe_filename(name: str | None, max_len: int = 120) -> str:
@@ -314,10 +421,13 @@ def save_attachment(
         )
     dest_dir = dest_dir.resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    prefix = f"{_name_part(account.key, 40)}-{_name_part(folder, 60)}-{m.uid}-{index}"
+    # "~" is never in a cleaned part, so each part's boundaries are unambiguous:
+    # with "-", folder "INBOX-1" and an attachment named "0-a.pdf" in INBOX
+    # could produce the same name as another message and overwrite it.
+    parts = (_name_part(account.key, 40), _name_part(folder, 60), m.uid, str(index))
     # Not resolved: the name has no separators, and a link at that name must
     # be replaced by os.replace below, not followed.
-    path = dest_dir / f"{prefix}-{safe_filename(att.filename, 80)}"
+    path = dest_dir / NAME_SEP.join((*parts, safe_filename(att.filename, 80)))
     if path.parent != dest_dir:
         raise ValueError("attachment path escapes the attachment directory")
     # Write a temp file and rename it over the target, so an existing link at
