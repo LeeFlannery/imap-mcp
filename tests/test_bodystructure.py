@@ -11,6 +11,11 @@ from imap_mcp.bodystructure import (
 )
 
 
+def atts(structure) -> list[dict]:
+    """Reported attachments of a BODYSTRUCTURE given as text."""
+    return summarize(parse_sexp(structure)).attachments
+
+
 def wrap(structure: str, uid: int = 7) -> list:
     return [f"1 (UID {uid} BODYSTRUCTURE {structure})".encode()]
 
@@ -24,22 +29,27 @@ PDF = (
 
 
 def test_plain_message_has_no_attachments():
-    assert summarize(parse_sexp(PLAIN)) == []
+    assert atts(PLAIN) == []
 
 
 def test_nested_multipart_finds_attachment():
     mixed = (
         f'(({PLAIN} {HTML} "ALTERNATIVE" ("BOUNDARY" "b2") NIL NIL NIL) {PDF} "MIXED" NIL NIL NIL)'
     )
-    assert summarize(parse_sexp(mixed)) == [
-        {"name": "report.pdf", "size": 4096, "content_type": "application/pdf"}
+    assert atts(mixed) == [
+        {
+            "index": 0,
+            "filename": "report.pdf",
+            "content_type": "application/pdf",
+            "encoded_size": 4096,
+        }
     ]
 
 
 def test_deeply_nested_multipart():
     inner = f'({PDF} "MIXED" NIL NIL NIL)'
     outer = f'(({PLAIN} {inner} "RELATED" NIL NIL NIL) "MIXED" NIL NIL NIL)'
-    assert [a["name"] for a in summarize(parse_sexp(outer))] == ["report.pdf"]
+    assert [a["filename"] for a in atts(outer)] == ["report.pdf"]
 
 
 def test_inline_image_with_content_id_only_is_not_an_attachment():
@@ -48,13 +58,16 @@ def test_inline_image_with_content_id_only_is_not_an_attachment():
         '("INLINE" NIL) NIL NIL)'
     )
     # Inline, no filename: a signature or body image, not an attachment.
-    assert summarize(parse_sexp(f'({PLAIN} {image} "RELATED" NIL NIL NIL)')) == []
+    assert atts(f'({PLAIN} {image} "RELATED" NIL NIL NIL)') == []
+    # get_email still lists it (it has a Content-ID), so the next attachment is index 1.
+    mixed = f'(({PLAIN} {image} "RELATED" NIL NIL NIL) {PDF} "MIXED" NIL NIL NIL)'
+    assert [(a["index"], a["filename"]) for a in atts(mixed)] == [(1, "report.pdf")]
 
 
 def test_non_text_part_with_filename_and_no_disposition_is_an_attachment():
     part = '("IMAGE" "JPEG" ("NAME" "photo.jpg") NIL NIL "BASE64" 2048 NIL NIL NIL NIL)'
-    assert summarize(parse_sexp(f'({PLAIN} {part} "MIXED" NIL NIL NIL)')) == [
-        {"name": "photo.jpg", "size": 2048, "content_type": "image/jpeg"}
+    assert atts(f'({PLAIN} {part} "MIXED" NIL NIL NIL)') == [
+        {"index": 0, "filename": "photo.jpg", "content_type": "image/jpeg", "encoded_size": 2048}
     ]
 
 
@@ -63,24 +76,38 @@ def test_text_part_with_attachment_disposition_counts():
         '("TEXT" "CSV" ("CHARSET" "UTF-8") NIL NIL "7BIT" 55 3 NIL '
         '("ATTACHMENT" ("FILENAME" "data.csv")) NIL NIL)'
     )
-    assert [a["name"] for a in summarize(parse_sexp(f'({PLAIN} {part} "MIXED" NIL NIL NIL)'))] == [
-        "data.csv"
-    ]
+    assert [a["filename"] for a in atts(f'({PLAIN} {part} "MIXED" NIL NIL NIL)')] == ["data.csv"]
 
 
 def test_text_part_with_filename_but_no_disposition_is_body_text():
     part = '("TEXT" "PLAIN" ("NAME" "body.txt") NIL NIL "7BIT" 10 1 NIL NIL NIL NIL)'
-    assert summarize(parse_sexp(part)) == []
+    assert atts(part) == []
+    # Named, so get_email lists it: it still takes index 0.
+    assert [a["index"] for a in atts(f'({part} {PDF} "MIXED" NIL NIL NIL)')] == [1]
 
 
-def test_attached_message_rfc822_is_one_attachment_not_recursed():
+def test_attached_message_and_the_attachments_inside_it_are_listed_in_get_email_order():
     forwarded = (
         '("MESSAGE" "RFC822" ("NAME" "fwd.eml") NIL NIL "7BIT" 5000 '
         f"(NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) ({PDF}) 80 NIL "
         '("ATTACHMENT" ("FILENAME" "fwd.eml")) NIL NIL)'
     )
-    result = summarize(parse_sexp(f'({PLAIN} {forwarded} "MIXED" NIL NIL NIL)'))
-    assert [a["name"] for a in result] == ["fwd.eml"]
+    result = atts(f'({PLAIN} {forwarded} "MIXED" NIL NIL NIL)')
+    # Message.walk() (and so get_email) visits the attached message, then its parts.
+    assert [(a["index"], a["filename"], a["content_type"]) for a in result] == [
+        (0, "fwd.eml", "message/rfc822"),
+        (1, "report.pdf", "application/pdf"),
+    ]
+
+
+def test_unnamed_attached_message_is_counted_but_not_reported():
+    forwarded = (
+        '("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 5000 '
+        f'(NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) ({PLAIN} {PDF} "MIXED" NIL NIL NIL) 80 '
+        "NIL NIL NIL NIL)"
+    )
+    result = atts(f'({PLAIN} {forwarded} "MIXED" NIL NIL NIL)')
+    assert [(a["index"], a["filename"]) for a in result] == [(1, "report.pdf")]
 
 
 def test_rfc2231_extended_filename():
@@ -88,7 +115,7 @@ def test_rfc2231_extended_filename():
         '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 10 NIL '
         '("ATTACHMENT" ("FILENAME*" "utf-8\'\'r%C3%A9sum%C3%A9.pdf")) NIL NIL)'
     )
-    assert summarize(parse_sexp(part))[0]["name"] == "résumé.pdf"
+    assert atts(part)[0]["filename"] == "résumé.pdf"
 
 
 def test_rfc2231_continuations():
@@ -97,7 +124,7 @@ def test_rfc2231_continuations():
         '("ATTACHMENT" ("FILENAME*0*" "utf-8\'\'long%20na" "FILENAME*1*" "me%20" '
         '"FILENAME*2" "x.pdf")) NIL NIL)'
     )
-    assert summarize(parse_sexp(part))[0]["name"] == "long name x.pdf"
+    assert atts(part)[0]["filename"] == "long name x.pdf"
 
 
 def test_rfc2047_encoded_filename():
@@ -105,7 +132,7 @@ def test_rfc2047_encoded_filename():
         '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 10 NIL '
         '("ATTACHMENT" ("FILENAME" "=?UTF-8?B?w6l0w6kucGRm?=")) NIL NIL)'
     )
-    assert summarize(parse_sexp(part))[0]["name"] == "été.pdf"
+    assert atts(part)[0]["filename"] == "été.pdf"
 
 
 def test_rfc2047_with_bad_charset_does_not_crash():
@@ -113,20 +140,27 @@ def test_rfc2047_with_bad_charset_does_not_crash():
         '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 10 NIL '
         '("ATTACHMENT" ("FILENAME" "=?no-such-charset?Q?abc?=")) NIL NIL)'
     )
-    assert len(summarize(parse_sexp(part))) == 1
+    assert len(atts(part)) == 1
 
 
 def test_name_falls_back_to_content_type_name_param():
     part = (
         '("APPLICATION" "ZIP" ("NAME" "a.zip") NIL NIL "BASE64" 9 NIL ("ATTACHMENT" NIL) NIL NIL)'
     )
-    assert summarize(parse_sexp(part))[0]["name"] == "a.zip"
+    assert atts(part)[0]["filename"] == "a.zip"
 
 
-def test_unnamed_attachment_has_empty_name():
+def test_unnamed_attachment_without_content_id_is_not_listed_like_get_email():
+    # imap-tools skips a part with no file name, no Content-ID and no message type, so
+    # get_email has no index for it and save_attachment can't reach it.
     part = '("APPLICATION" "ZIP" NIL NIL NIL "BASE64" 9 NIL ("ATTACHMENT" NIL) NIL NIL)'
-    assert summarize(parse_sexp(part)) == [
-        {"name": "", "size": 9, "content_type": "application/zip"}
+    assert atts(part) == []
+
+
+def test_unnamed_attachment_with_content_id_has_empty_name():
+    part = '("APPLICATION" "ZIP" NIL "<z@x>" NIL "BASE64" 9 NIL ("ATTACHMENT" NIL) NIL NIL)'
+    assert atts(part) == [
+        {"index": 0, "filename": "", "content_type": "application/zip", "encoded_size": 9}
     ]
 
 
@@ -136,17 +170,27 @@ def test_names_truncated_and_control_characters_removed():
         '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 10 NIL '
         f'("ATTACHMENT" ("FILENAME" "{name}")) NIL NIL)'
     )
-    assert len(summarize(parse_sexp(part))[0]["name"]) == MAX_NAME_CHARS
+    assert len(atts(part)[0]["filename"]) == MAX_NAME_CHARS
     evil = (
         '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 10 NIL '
         '("ATTACHMENT" ("FILENAME" "a\x07b\u202ec")) NIL NIL)'
     )
-    assert "\x07" not in summarize(parse_sexp(evil))[0]["name"]
+    assert "\x07" not in atts(evil)[0]["filename"]
 
 
-def test_attachment_list_is_capped():
+def test_attachment_list_is_capped_and_says_so():
     parts = " ".join(PDF for _ in range(MAX_ATTACHMENTS + 15))
-    assert len(summarize(parse_sexp(f'({parts} "MIXED" NIL NIL NIL)'))) == MAX_ATTACHMENTS
+    summary = summarize(parse_sexp(f'({parts} "MIXED" NIL NIL NIL)'))
+    assert len(summary.attachments) == MAX_ATTACHMENTS
+    assert summary.truncated is True
+    assert [a["index"] for a in summary.attachments] == list(range(MAX_ATTACHMENTS))
+
+
+def test_exactly_the_cap_is_not_truncated():
+    parts = " ".join(PDF for _ in range(MAX_ATTACHMENTS))
+    summary = summarize(parse_sexp(f'({parts} "MIXED" NIL NIL NIL)'))
+    assert len(summary.attachments) == MAX_ATTACHMENTS
+    assert summary.truncated is False
 
 
 def test_quoted_string_escapes():
@@ -154,7 +198,7 @@ def test_quoted_string_escapes():
         '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 10 NIL '
         '("ATTACHMENT" ("FILENAME" "say \\"hi\\".pdf")) NIL NIL)'
     )
-    assert summarize(parse_sexp(part))[0]["name"] == 'say "hi".pdf'
+    assert atts(part)[0]["filename"] == 'say "hi".pdf'
 
 
 def test_fetch_response_maps_uid_to_attachments():
@@ -163,8 +207,8 @@ def test_fetch_response_maps_uid_to_attachments():
         f'2 (UID 8 BODYSTRUCTURE ({PLAIN} {PDF} "MIXED" NIL NIL NIL))'.encode(),
     ]
     result = attachments_from_fetch(data)
-    assert result["7"] == []
-    assert [a["name"] for a in result["8"]] == ["report.pdf"]
+    assert result["7"].attachments == []
+    assert [a["filename"] for a in result["8"].attachments] == ["report.pdf"]
 
 
 def test_fetch_response_with_imaplib_literal_split():
@@ -176,12 +220,12 @@ def test_fetch_response_with_imaplib_literal_split():
         ),
         b') NIL NIL "BASE64" 10 NIL ("ATTACHMENT" ("FILENAME" "lit.pdf")) NIL NIL) "MIXED"))',
     ]
-    assert attachments_from_fetch(data)["9"][0]["name"] == "lit.pdf"
+    assert attachments_from_fetch(data)["9"].attachments[0]["filename"] == "lit.pdf"
 
 
 def test_fetch_response_uid_after_bodystructure_and_flags():
     data = [f"1 (FLAGS (\\Seen) BODYSTRUCTURE {PDF} UID 11)".encode()]
-    assert attachments_from_fetch(data)["11"][0]["name"] == "report.pdf"
+    assert attachments_from_fetch(data)["11"].attachments[0]["filename"] == "report.pdf"
 
 
 @pytest.mark.parametrize(
@@ -209,12 +253,26 @@ def test_unparseable_text_before_uid_is_unreadable_and_skipped():
     assert attachments_from_fetch([b"1 (BODYSTRUCTURE ((("]) == {}
 
 
-def test_response_without_bodystructure_is_unknown():
-    assert attachments_from_fetch([b"1 (UID 5 FLAGS (\\Seen))"]) == {"5": None}
+def test_response_without_bodystructure_is_ignored():
+    # An unsolicited FETCH (another client changed flags) is not an answer to our lookup.
+    assert attachments_from_fetch([b"1 (UID 5 FLAGS (\\Seen))"]) == {}
+
+
+def test_unsolicited_fetch_after_the_reply_does_not_erase_it():
+    data = [
+        f"1 (UID 9 BODYSTRUCTURE {PDF})".encode(),
+        b"1 (UID 9 FLAGS (\\Seen) MODSEQ (12))",
+    ]
+    assert [a["filename"] for a in attachments_from_fetch(data)["9"].attachments] == ["report.pdf"]
+
+
+def test_unreadable_duplicate_does_not_erase_a_read_structure():
+    data = [f"1 (UID 9 BODYSTRUCTURE {PDF})".encode(), b"1 (UID 9 BODYSTRUCTURE ((("]
+    assert attachments_from_fetch(data)["9"].attachments[0]["filename"] == "report.pdf"
 
 
 def test_summarize_distinguishes_unknown_from_none_found():
-    assert summarize(parse_sexp(PLAIN)) == []
+    assert atts(PLAIN) == []
     assert summarize(None) is None
     assert summarize(["x"]) is None
 

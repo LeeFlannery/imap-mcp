@@ -12,6 +12,7 @@ import re
 import unicodedata
 from email import utils as email_utils
 from email.header import decode_header, make_header
+from typing import NamedTuple
 
 MAX_ATTACHMENTS = 20
 MAX_NAME_CHARS = 200
@@ -113,8 +114,24 @@ def _as_int(value) -> int:
         return 0
 
 
-def _walk(part, found: list[dict], depth: int) -> None:
-    if len(found) >= MAX_ATTACHMENTS:
+class Summary(NamedTuple):
+    """Attachments found in one BODYSTRUCTURE, and whether the list stopped at MAX_ATTACHMENTS."""
+
+    attachments: list[dict]
+    truncated: bool
+
+
+class _State:
+    def __init__(self) -> None:
+        self.index = 0  # next get_email index
+        self.found: list[dict] = []
+        self.truncated = False
+
+
+def _walk(part, state: _State, depth: int) -> None:
+    """Visit parts in the order Python's Message.walk() does, numbering them the way
+    imap-tools (and so get_email) numbers attachments."""
+    if state.truncated:
         return
     if depth > MAX_DEPTH or not isinstance(part, list) or not part:
         raise ValueError("malformed body structure")
@@ -122,7 +139,7 @@ def _walk(part, found: list[dict], depth: int) -> None:
         for child in part:
             if not isinstance(child, list):
                 break
-            _walk(child, found, depth + 1)
+            _walk(child, state, depth + 1)
         return
     if (
         len(part) < 7
@@ -138,32 +155,48 @@ def _walk(part, found: list[dict], depth: int) -> None:
     # envelope + body + line count; then md5, then the disposition.
     disposition_at = 9 if kind == "text" else 11 if is_message else 8
     dtype, dparams = _disposition(part[disposition_at] if len(part) > disposition_at else None)
-    name = dparams.get("filename") or _params(part[2]).get("name") or ""
-    if dtype == "attachment" or (kind != "text" and name):
-        found.append(
-            {
-                "name": _clean(name, MAX_NAME_CHARS),
-                "size": _as_int(part[6]),
-                "content_type": _clean(f"{kind}/{subtype}", MAX_TYPE_CHARS),
-            }
-        )
-    elif is_message and len(part) > 8:
-        _walk(part[8], found, depth + 1)
+    params = _params(part[2])
+    has_name = "filename" in dparams or "name" in params
+    name = dparams.get("filename") or params.get("name") or ""
+    # imap-tools lists every non-multipart part with a Content-ID, a file name, or type
+    # message/rfc822; its position in that list is get_email's (and save_attachment's) index.
+    if part[3] is not None or has_name or is_message:
+        index = state.index
+        state.index += 1
+        # Reported: only what a person would call an attachment, so inline body images
+        # without a file name don't make has_attachments true.
+        if dtype == "attachment" or (kind != "text" and name):
+            if len(state.found) >= MAX_ATTACHMENTS:
+                state.truncated = True
+                return
+            state.found.append(
+                {
+                    "index": index,
+                    "filename": _clean(name, MAX_NAME_CHARS),
+                    "content_type": _clean(f"{kind}/{subtype}", MAX_TYPE_CHARS),
+                    "encoded_size": _as_int(part[6]),
+                }
+            )
+    if is_message and len(part) > 8:  # Message.walk() continues into the attached message
+        _walk(part[8], state, depth + 1)
 
 
-def summarize(structure) -> list[dict] | None:
-    """Attachments in a parsed BODYSTRUCTURE: name, encoded size in bytes, content type.
+def summarize(structure) -> Summary | None:
+    """Attachments in a parsed BODYSTRUCTURE: get_email index, file name, content type and
+    encoded size in bytes (base64 is about a third bigger than the decoded file).
 
     An attachment is a part whose disposition is `attachment`, or a non-text part that has a
-    filename. Inline images without a filename (signatures, body pictures) are not attachments.
-    Returns None when the structure is malformed: unknown is not the same as "no attachments".
+    file name, among the parts get_email lists. Inline images without a file name (signatures,
+    body pictures) are not reported, but still take up an index. At most MAX_ATTACHMENTS are
+    reported; `truncated` says there were more. Returns None when the structure is malformed:
+    unknown is not the same as "no attachments".
     """
-    found: list[dict] = []
+    state = _State()
     try:
-        _walk(structure, found, 0)
+        _walk(structure, state, 0)
     except (RecursionError, ValueError, TypeError, IndexError):
         return None
-    return found[:MAX_ATTACHMENTS]
+    return Summary(state.found, state.truncated)
 
 
 def _quote(raw: bytes) -> str:
@@ -192,29 +225,36 @@ def _responses(data) -> list[str]:
     return responses
 
 
-def attachments_from_fetch(data) -> dict[str, list[dict] | None]:
+def attachments_from_fetch(data) -> dict[str, Summary | None]:
     """Map UID to its attachments from a `UID FETCH (UID BODYSTRUCTURE)` response.
 
-    A structure that is missing or cannot be read maps its UID (when readable) to None: unknown.
-    An empty list means the structure was read and has no attachments.
+    A structure that cannot be read maps its UID (when readable) to None: unknown. An empty
+    list means the structure was read and has no attachments. Responses without a
+    BODYSTRUCTURE (unsolicited FETCH updates, such as flag changes from another client) are
+    ignored, and a later unreadable response never replaces one already read.
     """
-    result: dict[str, list[dict] | None] = {}
+    result: dict[str, Summary | None] = {}
     for text in _responses(data):
         try:
             items = parse_sexp(text[_RESPONSE_START.match(text).end() - 1 :])
         except ValueError:
-            head = text.split("BODYSTRUCTURE", 1)[0]
-            uid = _UID.search(head)
+            head, found, _ = text.partition("BODYSTRUCTURE")
+            uid = _UID.search(head) if found else None
             if uid:
-                result[str(int(uid[1]))] = None
+                result.setdefault(str(int(uid[1])), None)
             continue
         uid = structure = None
-        for i in range(0, len(items) - 1, 2) if isinstance(items, list) else ():
+        has_structure = False
+        for i in range(0, len(items), 2) if isinstance(items, list) else ():
             key = items[i].upper() if isinstance(items[i], str) else ""
-            if key == "UID" and isinstance(items[i + 1], str):
-                uid = items[i + 1]
-            elif key == "BODYSTRUCTURE":
-                structure = items[i + 1]
-        if uid and uid.isdecimal():
-            result[str(int(uid))] = summarize(structure)
+            value = items[i + 1] if i + 1 < len(items) else None
+            if key == "UID" and isinstance(value, str):
+                uid = value
+            elif key == "BODYSTRUCTURE":  # present but empty still means "asked, unreadable"
+                structure, has_structure = value, True
+        if has_structure and uid and uid.isdecimal():
+            key = str(int(uid))
+            summary = summarize(structure)
+            if summary is not None or key not in result:
+                result[key] = summary
     return result

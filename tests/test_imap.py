@@ -665,8 +665,9 @@ def test_rows_report_attachments_from_bodystructure(config, monkeypatch):
     rows = {r["id"]: r for r in imap.fetch_rows(accounts.get_account("alpha"))}
     assert rows["42"]["has_attachments"] is True
     assert rows["42"]["attachments"] == [
-        {"name": "q3.pdf", "size": 2048, "content_type": "application/pdf"}
+        {"index": 0, "filename": "q3.pdf", "content_type": "application/pdf", "encoded_size": 2048}
     ]
+    assert rows["42"]["attachments_truncated"] is False
     assert rows["43"]["has_attachments"] is False and rows["43"]["attachments"] == []
     # Absent from the reply: unknown (null), never "no attachments".
     assert rows["44"]["has_attachments"] is None and rows["44"]["attachments"] == []
@@ -799,3 +800,187 @@ def test_all_folders_error_rows_get_no_attachment_fields(config, monkeypatch):
     assert "has_attachments" not in err
     ok = next(r for r in rows if "error" not in r)
     assert ok["has_attachments"] is None and ok["attachments"] == []
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionResetError("peer reset"), TimeoutError("timed out"), "abort"]
+)
+def test_dropped_connection_during_lookup_does_not_break_a_folder_list(config, monkeypatch, error):
+    import imaplib
+
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid=str(n)) for n in range(1, 101)]
+    exc = imaplib.IMAP4.abort("socket error: EOF") if error == "abort" else error
+    FakeMailBox.bodystructures = {"1": exc}
+    rows = imap.fetch_rows(accounts.get_account("alpha"), limit=100)
+    assert len(rows) == 100
+    assert all(r["has_attachments"] is None and r["attachments"] == [] for r in rows)
+    # The connection is gone: the second chunk is not even tried.
+    assert len(FakeMailBox.instances[-1].uid_calls) == 1
+
+
+def test_dropped_connection_during_lookup_does_not_break_an_all_folders_search(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = {"INBOX": [msg_on("1", 1)]}
+    FakeMailBox.bodystructures = {"1": ConnectionResetError("peer reset")}
+    rows = imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+    assert [(r["id"], r["has_attachments"]) for r in rows] == [("1", None)]
+
+
+def test_lookup_runs_on_a_read_only_selected_folder(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.folders = [("INBOX", ()), ("Sent", ())]
+    FakeMailBox.messages = {"INBOX": [msg_on("1", 2)], "Sent": [msg_on("2", 1)]}
+    imap.fetch_rows(accounts.get_account("alpha"), folder="Sent")
+    imap.fetch_rows(accounts.get_account("alpha"), folder=None)
+    for box in FakeMailBox.instances[-2:]:
+        assert box.uid_calls
+        assert all(readonly for _, readonly in box.folder.selected)
+
+
+def test_imaplib_literal_reply_reaches_the_row(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+
+    def literal_reply(self, uids):
+        return "OK", [
+            (b'1 (UID 42 BODYSTRUCTURE ("APPLICATION" "PDF" ("NAME" {7}', b"lit.pdf"),
+            b') NIL NIL "BASE64" 10 NIL ("ATTACHMENT" NIL) NIL NIL))',
+        ]
+
+    monkeypatch.setattr(FakeMailBox, "bodystructure_fetch", literal_reply)
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert [a["filename"] for a in row["attachments"]] == ["lit.pdf"]
+
+
+def test_rows_flag_a_truncated_attachment_list(config, monkeypatch):
+    from imap_mcp.bodystructure import MAX_ATTACHMENTS
+
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg(uid="42")]
+    many = " ".join(PDF_PART for _ in range(MAX_ATTACHMENTS + 1))
+    FakeMailBox.bodystructures = {"42": f'({TEXT_PART} {many} "MIXED" NIL NIL NIL)'}
+    row = imap.fetch_rows(accounts.get_account("alpha"))[0]
+    assert len(row["attachments"]) == MAX_ATTACHMENTS
+    assert row["attachments_truncated"] is True
+
+
+# --- Rows and get_email must agree on every attachment's index -----------------------------
+
+
+def _q(value) -> str:
+    if value is None:
+        return "NIL"
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _plist(pairs) -> str:
+    from urllib.parse import quote
+
+    # The stdlib hands back RFC 2231 values as (charset, language, raw bytes read as
+    # latin-1); send them as the server would, percent-encoded under name*.
+    pairs = [
+        (f"{k}*", f"{v[0]}'{v[1]}'{quote(v[2], encoding='latin-1')}")
+        if isinstance(v, tuple)
+        else (k, v)
+        for k, v in pairs
+        if v != ""
+    ]
+    return "(" + " ".join(f"{_q(k)} {_q(v)}" for k, v in pairs) + ")" if pairs else "NIL"
+
+
+def _bodystructure(part) -> str:
+    """What an IMAP server would send as BODYSTRUCTURE for a stdlib message."""
+    if part.get_content_maintype() == "multipart":
+        kids = " ".join(_bodystructure(p) for p in part.get_payload())
+        return f"({kids} {_q(part.get_content_subtype().upper())} NIL NIL NIL NIL)"
+    kind, sub = part.get_content_maintype().upper(), part.get_content_subtype().upper()
+    params = _plist((part.get_params() or [])[1:])
+    enc = _q(part.get("Content-Transfer-Encoding", "7BIT").upper())
+    cid = _q(part.get("Content-ID"))
+    disp = part.get_params(header="content-disposition")
+    disp = f"({_q(disp[0][0].upper())} {_plist(disp[1:])})" if disp else "NIL"
+    if kind == "MESSAGE" and sub == "RFC822":
+        inner = part.get_payload(0)
+        size = len(inner.as_bytes())
+        envelope = "(" + " ".join(["NIL"] * 10) + ")"
+        body = _bodystructure(inner)
+        basic = f"{_q(kind)} {_q(sub)} {params} {cid} NIL {enc} {size}"
+        return f"({basic} {envelope} {body} 1 NIL {disp} NIL NIL)"
+    payload = part.get_payload()
+    size = len(payload.encode())
+    lines = f" {payload.count(chr(10)) + 1}" if kind == "TEXT" else ""
+    return f"({_q(kind)} {_q(sub)} {params} {cid} NIL {enc} {size}{lines} NIL {disp} NIL NIL)"
+
+
+def _parity_messages():
+    from email.message import EmailMessage
+    from email.mime.application import MIMEApplication
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    # Body, a cid-only inline image, an invite, a PDF, a forwarded mail holding a PDF.
+    m = EmailMessage()
+    m.set_content("hi")
+    m.add_related(b"\x89PNG", maintype="image", subtype="png", cid="<sig1>")
+    m.add_attachment("BEGIN:VCALENDAR", subtype="calendar", filename="invite.ics")
+    m.add_attachment(b"%PDF" * 100, maintype="application", subtype="pdf", filename="big.pdf")
+    inner = EmailMessage()
+    inner.set_content("x")
+    inner.add_attachment(b"%PDF", maintype="application", subtype="pdf", filename="inner.pdf")
+    m.add_attachment(inner)
+    yield m
+
+    # Outlook style: alternative body + related signature logo with a name, then a PDF.
+    o = EmailMessage()
+    o.set_content("plain")
+    o.add_alternative("<p>html</p>", subtype="html")
+    o.get_payload()[1].add_related(
+        b"\x89PNG",
+        maintype="image",
+        subtype="png",
+        cid="<image001.png@01D>",
+        filename="image001.png",
+        disposition="inline",
+    )
+    o.add_attachment(b"%PDF", maintype="application", subtype="pdf", filename="q3.pdf")
+    yield o
+
+    # Calendar part named only in Content-Type, an attachment with no name and no
+    # Content-ID, and a zip with an RFC 2231 name.
+    c = MIMEMultipart("mixed")
+    c.attach(MIMEText("body"))
+    ics = MIMEText("BEGIN:VCALENDAR", "calendar")
+    ics.set_param("name", "invite.ics")
+    c.attach(ics)
+    bare = MIMEApplication(b"PK")
+    bare.add_header("Content-Disposition", "attachment")
+    c.attach(bare)
+    z = MIMEApplication(b"PK", "zip")
+    z.add_header("Content-Disposition", "attachment", filename=("utf-8", "", "résumé.zip"))
+    c.attach(z)
+    yield c
+
+    # A message that is nothing but one named PDF.
+    s = MIMEApplication(b"%PDF", "pdf")
+    s.add_header("Content-Disposition", "attachment", filename="only.pdf")
+    yield s
+
+
+@pytest.mark.parametrize("msg", list(_parity_messages()), ids=["mixed", "outlook", "odd", "single"])
+def test_row_attachments_match_get_email_index_for_index(msg):
+    from imap_tools import MailMessage
+
+    from imap_mcp.bodystructure import parse_sexp, summarize
+
+    listed = imap._attachment_list(MailMessage.from_bytes(msg.as_bytes()))
+    reported = summarize(parse_sexp(_bodystructure(msg))).attachments
+    assert reported, "every parity message has at least one attachment"
+    for a in reported:
+        twin = listed[a["index"]]
+        assert (a["filename"], a["content_type"]) == (twin["filename"], twin["content_type"])
+    # Every named non-text part get_email lists is reported too.
+    expected = {
+        a["index"] for a in listed if a["filename"] and not a["content_type"].startswith("text/")
+    }
+    assert expected <= {a["index"] for a in reported}
