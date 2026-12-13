@@ -40,11 +40,12 @@ class FakeMailBox:
     folders = [("INBOX", ())]
     failing = set()
 
-    def __init__(self, host, port=993):
+    def __init__(self, host, port=993, timeout=None):
         self.client = SimpleNamespace(uid=self.uid_fetch)
         self.uid_calls = []
         self.host = host
         self.port = port
+        self.timeout = timeout
         self.login_args = None
         self.fetch_kwargs = None
         self.logged_out = False
@@ -1067,3 +1068,29 @@ def test_row_attachments_match_get_email_index_for_index(msg):
         a["index"] for a in listed if a["filename"] and not a["content_type"].startswith("text/")
     }
     assert expected <= {a["index"] for a in reported}
+
+
+# --- Connection timeout ----------------------------------------------------------------------
+
+
+def test_open_box_sets_a_timeout_by_default(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    monkeypatch.delenv("IMAP_MCP_TIMEOUT", raising=False)
+    with imap.open_box(accounts.get_account("alpha")) as box:
+        assert box.timeout == imap.DEFAULT_TIMEOUT == 30.0
+
+
+def test_open_box_timeout_from_env(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    monkeypatch.setenv("IMAP_MCP_TIMEOUT", "7.5")
+    with imap.open_box(accounts.get_account("alpha")) as box:
+        assert box.timeout == 7.5
+
+
+@pytest.mark.parametrize("bad", ["0", "-3", "soon", "inf", "nan"])
+def test_bad_timeout_is_refused_before_connecting(config, monkeypatch, bad):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    monkeypatch.setenv("IMAP_MCP_TIMEOUT", bad)
+    with pytest.raises(ValueError), imap.open_box(accounts.get_account("alpha")):
+        pass
+    assert FakeMailBox.instances == []

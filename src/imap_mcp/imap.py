@@ -56,6 +56,10 @@ NAME_SEP = "~"
 # UIDs per BODYSTRUCTURE lookup on list/search rows.
 ATTACHMENT_FETCH_CHUNK = 50
 
+# Seconds a connection attempt or any single read from the mail server may take
+# (IMAP_MCP_TIMEOUT). Without one, a server that stops answering hangs the tool call.
+DEFAULT_TIMEOUT = 30.0
+
 # C0 controls, DEL and C1 controls. imap-tools quotes search values but passes
 # CR and LF through, so a line break in a query would end the IMAP command and
 # start a new one, written by whoever wrote the value (for example a prompt
@@ -63,6 +67,15 @@ ATTACHMENT_FETCH_CHUNK = 50
 # safe (imap-tools sends them as modified UTF-7, which encodes control
 # characters); they are checked too, as a backstop.
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def timeout() -> float:
+    """Socket timeout in seconds for every IMAP connection (IMAP_MCP_TIMEOUT)."""
+    raw = os.environ.get("IMAP_MCP_TIMEOUT") or str(DEFAULT_TIMEOUT)
+    seconds = float(raw)  # raises ValueError on bad input
+    if not 0 < seconds < float("inf"):
+        raise ValueError(f"IMAP_MCP_TIMEOUT must be a positive number of seconds, got {raw!r}")
+    return seconds
 
 
 def check_text(field: str, value: str | None) -> None:
@@ -89,7 +102,8 @@ def open_box(account: Account, folder: str | None = "INBOX") -> Iterator[MailBox
     # Google shows app passwords with spaces for readability; IMAP wants them bare.
     if account.host.endswith("gmail.com"):
         pw = pw.replace(" ", "")
-    box = MailBox(account.host, port=account.port)
+    # imaplib keeps the timeout on the socket, so it covers every later read too.
+    box = MailBox(account.host, port=account.port, timeout=timeout())
     box.login(account.email, pw, initial_folder=None)
     try:
         if folder is not None:
