@@ -1,21 +1,23 @@
 """Caller-supplied strings must never smuggle extra IMAP commands to the server.
 
-imap-tools quotes search values and folder names but passes CR and LF through,
-and imaplib writes each command as one line ending in CRLF, so a line break in a
-query or folder name would end the real command and start another one. Every
-check here runs before a connection is opened.
+imap-tools quotes search values but passes CR and LF through, and imaplib
+writes each command as one line ending in CRLF, so a line break in a query would
+end the real command and start another one. Folder names are sent as modified
+UTF-7, which already encodes control characters; they are refused too, as a
+backstop. Every check here runs before a connection is opened.
 """
 
 import json
 
 import pytest
 from imap_tools import OR
+from imap_tools.utils import encode_folder
 from mcp.server.mcpserver.exceptions import ToolError
 
 from imap_mcp import accounts, imap, server
 
-# A ToolError once the server shows argument errors to the client, a ValueError before.
-REJECTED = (ValueError, ToolError)
+# The server shows argument errors to the client as a ToolError.
+REJECTED = ToolError
 
 INJECTIONS = [
     'x" \r\nA1 DELETE INBOX\r\n',
@@ -46,6 +48,11 @@ def no_network(monkeypatch):
 def test_imap_tools_passes_line_breaks_through():
     """Why the check exists: the quoted criteria keep the raw CRLF."""
     assert "\r\nA1 DELETE INBOX" in str(OR(subject='x" \r\nA1 DELETE INBOX'))
+
+
+def test_imap_tools_encodes_folder_line_breaks():
+    """Why the folder check is only a backstop: CR and LF never reach the wire."""
+    assert encode_folder("INBOX\r\nA1 DELETE INBOX") == b'"INBOX&AA0ACg-A1 DELETE INBOX"'
 
 
 @pytest.mark.parametrize("value", INJECTIONS)

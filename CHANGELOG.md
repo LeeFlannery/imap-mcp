@@ -58,12 +58,18 @@ describe pull requests that are still open; update them when each one merges.
 
 ### Fixed
 
-- `save_attachment` no longer lets two folders write to the same file. Folder
-  (and account) names were shortened to 60 (and 40) characters and cleaned of
-  unsafe characters, so two long folders that differ only near the end, or
-  names like `a/b` and `a_b`, produced the same file name and the second save
-  overwrote the first. A name that had to be shortened or cleaned now carries
-  an 8-character hash of the original; plain names like `INBOX` are unchanged. ([#12])
+- `save_attachment` no longer lets two attachments write to the same file.
+  Folder (and account) names were shortened to 60 (and 40) characters and
+  cleaned of unsafe characters, so two long folders that differ only near the
+  end, or names like `a/b` and `a_b`, produced the same file name and the
+  second save overwrote the first. A name that had to be shortened or cleaned
+  now carries an 8-character hash of the original. The parts of the name were
+  also joined with `-`, which names may contain, so folder `INBOX-1` and an
+  attachment named `0-a.pdf` in `INBOX` could collide; the parts are now
+  joined with `~`, as in `work~INBOX~42~0~a.pdf`. ([#12])
+- `search_emails` with non-ASCII text, such as `café`, failed in every folder
+  with a `UnicodeEncodeError`, because searches were always sent as US-ASCII.
+  A query with non-ASCII text is now sent as UTF-8. ([#12])
 - On Gmail, the default all-folders search found no archived mail,
   because archived mail lives only in All Mail, which was skipped. When an
   account has a `\All` folder, the search now uses that folder alone. ([#7])
@@ -76,12 +82,13 @@ describe pull requests that are still open; update them when each one merges.
 
 ### Security
 
-- A line break in a `search_emails` query, or in a `folder` argument, was sent
-  to the mail server as the start of a new IMAP command, so text planted in an
-  email could steer a client into commands such as `DELETE` and break the
-  read-only promise. Present since 0.1.0. Every caller-supplied string bound
-  for IMAP is now refused if it holds a control character (line breaks, NUL,
-  tabs and the like), and the call fails before any connection is made. ([#12])
+- A line break in a `search_emails` query was sent to the mail server as the
+  start of a new IMAP command, so text planted in an email could steer a
+  client into commands such as `DELETE` and break the read-only promise.
+  Present since 0.1.0. Folder names were not affected (they are sent encoded).
+  Queries and folder names are now refused if they hold a control character
+  (line breaks, NUL, tabs and the like), and the call fails before any
+  connection is made. ([#12])
 - `mcp` is now required as `>=2.0,<3`: the server only runs on 2.x, and the
   upper bound keeps a future major release from installing unreviewed. ([#12])
 - CI runs with a read-only token, the release workflow grants `contents:

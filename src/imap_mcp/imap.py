@@ -49,13 +49,19 @@ _EPOCH = dt.datetime.min.replace(tzinfo=dt.UTC)
 # Characters kept in saved attachment file names; everything else becomes "_".
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._() -]")
 
+# Joins the parts of a saved attachment's file name. It is not a kept
+# character, so it never appears inside a part.
+NAME_SEP = "~"
+
 # UIDs per BODYSTRUCTURE lookup on list/search rows.
 ATTACHMENT_FETCH_CHUNK = 50
 
-# C0 controls, DEL and C1 controls. imap-tools quotes search values and folder
-# names but passes CR and LF through, so a line break in one would end the IMAP
-# command and start a new one, written by whoever wrote the value (for example
-# a prompt injected through an email the client just read).
+# C0 controls, DEL and C1 controls. imap-tools quotes search values but passes
+# CR and LF through, so a line break in a query would end the IMAP command and
+# start a new one, written by whoever wrote the value (for example a prompt
+# injected through an email the client just read). Folder names are already
+# safe (imap-tools sends them as modified UTF-7, which encodes control
+# characters); they are checked too, as a backstop.
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -208,12 +214,19 @@ def _criteria(query: str | None, since: dt.date | None, unread_only: bool):
     return AND(*parts) if len(parts) > 1 else parts[0]
 
 
+def _charset(crit) -> str:
+    """SEARCH charset: US-ASCII, which every server supports, unless the
+    criteria hold other characters (a query such as "café"), then UTF-8."""
+    return "US-ASCII" if str(crit).isascii() else "UTF-8"
+
+
 def _fetch_folder(
     box: MailBox, account_key: str, folder: str, crit, limit: int, headers_only: bool = False
 ) -> list[dict]:
     box.folder.set(folder, readonly=True)
     msgs = box.fetch(
         crit,
+        charset=_charset(crit),
         limit=limit,
         reverse=True,  # newest first
         mark_seen=False,  # BODY.PEEK -- never touch \Seen
@@ -408,10 +421,13 @@ def save_attachment(
         )
     dest_dir = dest_dir.resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    prefix = f"{_name_part(account.key, 40)}-{_name_part(folder, 60)}-{m.uid}-{index}"
+    # "~" is never in a cleaned part, so each part's boundaries are unambiguous:
+    # with "-", folder "INBOX-1" and an attachment named "0-a.pdf" in INBOX
+    # could produce the same name as another message and overwrite it.
+    parts = (_name_part(account.key, 40), _name_part(folder, 60), m.uid, str(index))
     # Not resolved: the name has no separators, and a link at that name must
     # be replaced by os.replace below, not followed.
-    path = dest_dir / f"{prefix}-{safe_filename(att.filename, 80)}"
+    path = dest_dir / NAME_SEP.join((*parts, safe_filename(att.filename, 80)))
     if path.parent != dest_dir:
         raise ValueError("attachment path escapes the attachment directory")
     # Write a temp file and rename it over the target, so an existing link at

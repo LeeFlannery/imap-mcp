@@ -276,6 +276,24 @@ def test_fetch_rows_never_marks_seen(config, monkeypatch):
     assert kwargs["limit"] == 7
 
 
+def test_fetch_rows_searches_ascii_as_us_ascii(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg()]
+    imap.fetch_rows(accounts.get_account("alpha"), query="invoice")
+    assert FakeMailBox.instances[-1].fetch_kwargs["charset"] == "US-ASCII"
+
+
+def test_fetch_rows_searches_non_ascii_as_utf8(config, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    FakeMailBox.messages = [fake_msg()]
+    imap.fetch_rows(accounts.get_account("alpha"), query="café")
+    box = FakeMailBox.instances[-1]
+    assert box.fetch_kwargs["charset"] == "UTF-8"
+    # The criteria the real MailBox would encode: no stray bytes, no line breaks.
+    encoded = str(box.fetch_criteria).encode("UTF-8")
+    assert b"\r" not in encoded and b"\n" not in encoded
+
+
 def test_fetch_rows_all_folders_merges_newest_first(config, monkeypatch):
     monkeypatch.setenv("ALPHA_PW", "pw")
     FakeMailBox.folders = [("INBOX", ()), ("Box", ("\\Noselect",)), ("Sent", ())]
@@ -492,10 +510,10 @@ def test_save_attachment_writes_inside_dir(config, monkeypatch, tmp_path):
     FakeMailBox.messages = [fake_msg(attachments=(att("x.txt"), att("../../evil.exe", b"MZ")))]
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 1, "Sent", dest)
 
-    path = dest / "alpha-Sent-42-1-evil.exe"
+    path = dest / "alpha~Sent~42~1~evil.exe"
     assert out["path"] == str(path.resolve())
     assert path.read_bytes() == b"MZ"
-    assert [p.name for p in dest.iterdir()] == ["alpha-Sent-42-1-evil.exe"]
+    assert [p.name for p in dest.iterdir()] == ["alpha~Sent~42~1~evil.exe"]
     assert (out["filename"], out["size"], out["index"]) == ("../../evil.exe", 2, 1)
     box = FakeMailBox.instances[-1]
     assert box.folder.selected == [("Sent", True)]
@@ -533,8 +551,8 @@ def test_save_attachment_keeps_account_and_full_folder(config, monkeypatch, tmp_
     one = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "[Gmail]/Sent Mail", dest)
     two = imap.save_attachment(accounts.get_account("gmailish"), "42", 0, "[Gmail]/Sent Mail", dest)
     tag = hashlib.sha256(b"[Gmail]/Sent Mail").hexdigest()[:8]
-    assert Path(one["path"]).name == f"alpha-_Gmail__Sent Mail-{tag}-42-0-a.pdf"
-    assert Path(two["path"]).name == f"gmailish-_Gmail__Sent Mail-{tag}-42-0-a.pdf"
+    assert Path(one["path"]).name == f"alpha~_Gmail__Sent Mail-{tag}~42~0~a.pdf"
+    assert Path(two["path"]).name == f"gmailish~_Gmail__Sent Mail-{tag}~42~0~a.pdf"
 
 
 def test_safe_filename_keeps_extension_when_truncating():
@@ -549,14 +567,14 @@ def test_save_attachment_long_folder_keeps_uid_and_index(config, monkeypatch, tm
         accounts.get_account("alpha"), "42", 0, "F" * 300, tmp_path / "attachments"
     )
     tag = hashlib.sha256(b"F" * 300).hexdigest()[:8]
-    assert Path(out["path"]).name == f"alpha-{'F' * 51}-{tag}-42-0-a.pdf"
+    assert Path(out["path"]).name == f"alpha~{'F' * 51}-{tag}~42~0~a.pdf"
 
 
 def test_save_attachment_plain_folder_name_unchanged(config, monkeypatch, tmp_path):
     monkeypatch.setenv("ALPHA_PW", "pw")
     FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf"),))]
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "Sent", tmp_path / "a")
-    assert Path(out["path"]).name == "alpha-Sent-42-0-a.pdf"
+    assert Path(out["path"]).name == "alpha~Sent~42~0~a.pdf"
 
 
 @pytest.mark.parametrize(
@@ -582,6 +600,29 @@ def test_save_attachment_similar_folders_do_not_overwrite(
     assert one["path"] != two["path"]
     assert Path(one["path"]).read_bytes() == b"one"
     assert Path(two["path"]).read_bytes() == b"two"
+
+
+def test_save_attachment_dash_in_names_does_not_overwrite(config, monkeypatch, tmp_path):
+    """Plain names keep "-", so the parts are joined with a character no part
+    can hold: folder INBOX, uid 1, index 2, file "0-a.pdf" must not land on
+    folder INBOX-1, uid 2, index 0, file "a.pdf"."""
+    monkeypatch.setenv("ALPHA_PW", "pw")
+    dest = tmp_path / "attachments"
+    acct = accounts.get_account("alpha")
+    FakeMailBox.messages = [fake_msg(uid="2", attachments=(att("a.pdf", b"one"),))]
+    one = imap.save_attachment(acct, "2", 0, "INBOX-1", dest)
+    FakeMailBox.messages = [
+        fake_msg(uid="1", attachments=(att("x"), att("y"), att("0-a.pdf", b"two")))
+    ]
+    two = imap.save_attachment(acct, "1", 2, "INBOX", dest)
+    assert one["path"] != two["path"]
+    assert Path(one["path"]).read_bytes() == b"one"
+    assert Path(two["path"]).read_bytes() == b"two"
+
+
+def test_name_sep_is_never_kept_in_a_part():
+    assert imap._name_part(imap.NAME_SEP, 40) != imap.NAME_SEP
+    assert imap.NAME_SEP not in imap.safe_filename(f"a{imap.NAME_SEP}b.pdf")
 
 
 def test_name_part_stays_within_length():
@@ -616,12 +657,12 @@ def test_save_attachment_replaces_existing_link(config, monkeypatch, tmp_path):
     dest.mkdir()
     outside = tmp_path / "important.txt"
     outside.write_bytes(b"keep me")
-    os.link(outside, dest / "alpha-INBOX-42-0-a.pdf")
+    os.link(outside, dest / "alpha~INBOX~42~0~a.pdf")
     FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"new"),))]
     imap.save_attachment(accounts.get_account("alpha"), "42", 0, "INBOX", dest)
     assert outside.read_bytes() == b"keep me"
-    assert (dest / "alpha-INBOX-42-0-a.pdf").read_bytes() == b"new"
-    assert [p.name for p in dest.iterdir()] == ["alpha-INBOX-42-0-a.pdf"]  # no temp left
+    assert (dest / "alpha~INBOX~42~0~a.pdf").read_bytes() == b"new"
+    assert [p.name for p in dest.iterdir()] == ["alpha~INBOX~42~0~a.pdf"]  # no temp left
 
 
 RAW_EML = (
@@ -655,7 +696,7 @@ def test_save_unnamed_attachment_gets_a_name(config, monkeypatch, tmp_path):
     real = MailMessage.from_bytes(RAW_EML)
     FakeMailBox.messages = [fake_msg(attachments=tuple(real.attachments))]
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 1, "INBOX", tmp_path / "a")
-    assert Path(out["path"]).name == "alpha-INBOX-42-1-attachment"
+    assert Path(out["path"]).name == "alpha~INBOX~42~1~attachment"
     assert Path(out["path"]).read_bytes().startswith(b"\x89PNG")
 
 
@@ -668,13 +709,13 @@ def test_save_attachment_replaces_symlink_instead_of_following(config, monkeypat
     other = dest / "other.txt"
     other.write_bytes(b"keep me")
     try:
-        os.symlink(other, dest / "alpha-INBOX-42-0-a.pdf")
+        os.symlink(other, dest / "alpha~INBOX~42~0~a.pdf")
     except OSError:
         pytest.skip("creating symlinks needs extra rights on this system")
     FakeMailBox.messages = [fake_msg(attachments=(att("a.pdf", b"new"),))]
     out = imap.save_attachment(accounts.get_account("alpha"), "42", 0, "INBOX", dest)
     assert other.read_bytes() == b"keep me"
-    assert Path(out["path"]).name == "alpha-INBOX-42-0-a.pdf"
+    assert Path(out["path"]).name == "alpha~INBOX~42~0~a.pdf"
     assert not Path(out["path"]).is_symlink()
 
 
