@@ -17,16 +17,16 @@ describe pull requests that are still open; update them when each one merges.
 
 - `get_email` now requires a `folder` argument, because IMAP UIDs are only
   unique within a folder. Pass the `folder` value from the `list_emails` or
-  `search_emails` row. ([#3])
+  `search_emails` row. ([#3] by [@empewoow])
 
 ### Added
 
 - `list_folders` tool, and an optional `folder` argument on `list_emails`,
   `search_emails` and `get_email`. `search_emails` searches all folders by
-  default; rows now include `folder`. ([#3])
+  default; rows now include `folder`. ([#3] by [@empewoow])
 - Opt-in audit log: set `IMAP_MCP_AUDIT_LOG` to append one JSON line per mail
   tool call, with metadata only and never message bodies. The file is created
-  with mode 0600 and failed calls are recorded too. ([#3])
+  with mode 0600 and failed calls are recorded too. ([#3] by [@empewoow])
 - Pushing a version tag publishes a GitHub Release, with notes taken from
   this file and the wheel and sdist attached. A test checks that the version
   in `pyproject.toml` always has a section here. ([#8])
@@ -36,23 +36,23 @@ describe pull requests that are still open; update them when each one merges.
   size), and a new `save_attachment(account, id, index, folder)` tool writes
   one attachment into the opt-in `IMAP_MCP_ATTACHMENT_DIR` (an absolute path)
   and returns where it landed. Attachments over `IMAP_MCP_ATTACHMENT_MAX_MB`
-  (default 25) are refused, and every save is audited. ([#4])
-- *Pending:* `list_emails` and `search_emails` rows carry `has_attachments`,
+  (default 25) are refused, and every save is audited. ([#4] by [@empewoow])
+- `list_emails` and `search_emails` rows carry `has_attachments`,
   `attachments` (`index`, `filename`, `content_type`, `encoded_size`) and
   `attachments_truncated`, read from `BODYSTRUCTURE` in one extra metadata
   request per folder for every 50 rows. Each `index` matches `get_email` and
-  `save_attachment`. ([#5])
+  `save_attachment`. ([#5] by [@kikenandez])
 
 ### Changed
 
 - Folders are opened with `EXAMINE` (read-only select) instead of `SELECT`, so
-  the server itself refuses changes, on top of `BODY.PEEK`. ([#3])
+  the server itself refuses changes, on top of `BODY.PEEK`. ([#3] by [@empewoow])
 - The all-folders search skips Trash, Spam/Junk and virtual folders that
   repeat mail from elsewhere, drops duplicate Message-IDs (keeping the INBOX
-  copy), and fetches bodies only for the rows it returns. ([#3])
+  copy), and fetches bodies only for the rows it returns. ([#3] by [@empewoow])
 - Rows sort on the real UTC time instead of the ISO date string, and folder
-  flags are compared case-insensitively. ([#3])
-- `list_folders` and `get_email` refuse disabled accounts. ([#3])
+  flags are compared case-insensitively. ([#3] by [@empewoow])
+- `list_folders` and `get_email` refuse disabled accounts. ([#3] by [@empewoow])
 - The server reports the version from the installed package, so
   `pyproject.toml` is the only place the version is set. ([#8])
 
@@ -118,3 +118,5 @@ First tagged release.
 [#7]: https://github.com/LeeFlannery/imap-mcp/pull/7
 [#8]: https://github.com/LeeFlannery/imap-mcp/pull/8
 [#12]: https://github.com/LeeFlannery/imap-mcp/pull/12
+[@empewoow]: https://github.com/empewoow
+[@kikenandez]: https://github.com/kikenandez

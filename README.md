@@ -291,12 +291,24 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-100 tests, no network: the IMAP layer is faked. The suite locks in the
+240 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how changes get into `main`.
+
+## Contributors
+
+Thanks to the people who have made imap-mcp better:
+
+- [Matthijs (@empewoow)](https://github.com/empewoow): searching every
+  folder, read-only folder access and the opt-in audit log
+  ([#3](https://github.com/LeeFlannery/imap-mcp/pull/3)), and listing and
+  saving attachments ([#4](https://github.com/LeeFlannery/imap-mcp/pull/4)).
+- [Guillermo B (@kikenandez)](https://github.com/kikenandez): attachment
+  metadata on `list_emails` and `search_emails` rows
+  ([#5](https://github.com/LeeFlannery/imap-mcp/pull/5)).
 
 ## License
 
