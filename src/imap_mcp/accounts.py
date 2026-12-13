@@ -10,14 +10,34 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-# Config resolution order: $IMAP_MCP_ACCOUNTS if set, else accounts.toml at the
-# project root (src/imap_mcp/accounts.py -> two parents up).
+# accounts.toml at the project root of a clone (src/imap_mcp/accounts.py -> two
+# parents up). Installed (uvx, pip), this points inside the install and never
+# exists, so the user config below is used instead.
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "accounts.toml"
 
 
+def user_config_path() -> Path:
+    """$XDG_CONFIG_HOME/imap-mcp/accounts.toml, ~/.config by default (a
+    relative XDG_CONFIG_HOME is ignored, as the XDG spec says)."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or "").expanduser()
+    if not base.is_absolute():
+        base = Path.home() / ".config"
+    return base / "imap-mcp" / "accounts.toml"
+
+
+def _default_paths() -> list[Path]:
+    """Where the config is looked for without IMAP_MCP_ACCOUNTS, in order."""
+    return [DEFAULT_CONFIG_PATH, user_config_path()]
+
+
 def config_path() -> Path:
+    """The config file: $IMAP_MCP_ACCOUNTS if set, else accounts.toml in the
+    clone when running from one, else the user config path."""
     override = os.environ.get("IMAP_MCP_ACCOUNTS")
-    return Path(override) if override else DEFAULT_CONFIG_PATH
+    if override:
+        return Path(override).expanduser()
+    paths = _default_paths()
+    return next((p for p in paths if p.exists()), paths[-1])
 
 
 @dataclass(frozen=True)
@@ -39,10 +59,14 @@ class Account:
 def _load() -> dict[str, Account]:
     path = config_path()
     if not path.exists():
+        if os.environ.get("IMAP_MCP_ACCOUNTS"):
+            where = f"IMAP_MCP_ACCOUNTS points at {path}, which does not exist"
+        else:
+            where = "no account config at " + " or ".join(str(p) for p in _default_paths())
         raise FileNotFoundError(
-            f"no account config at {path}; copy accounts.example.toml to "
-            "accounts.toml and fill in your accounts (or point "
-            "IMAP_MCP_ACCOUNTS at a config file)"
+            f"{where}. Copy accounts.example.toml from the imap-mcp repository"
+            f" to {path} and fill in your accounts, or set IMAP_MCP_ACCOUNTS to"
+            " the absolute path of your accounts.toml"
         )
     with path.open("rb") as fh:
         raw = tomllib.load(fh)

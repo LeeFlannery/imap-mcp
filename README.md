@@ -159,8 +159,10 @@ uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.0 imap-mcp
 ```
 
 Run this way, the server has no project folder to find `accounts.toml` in,
-so `IMAP_MCP_ACCOUNTS` must hold the **absolute** path to your config. The
-password variables still need to be set, exactly as above.
+so it reads `~/.config/imap-mcp/accounts.toml` (or
+`$XDG_CONFIG_HOME/imap-mcp/accounts.toml`). Keep your config there, or point
+`IMAP_MCP_ACCOUNTS` at its absolute path as below. The password variables
+still need to be set, exactly as above.
 
 Pinned in Claude Code:
 
@@ -279,11 +281,10 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 - **`status: "unreachable: MailboxLoginError"`** on Gmail/iCloud/Yahoo: you're
   using the account password; these providers require an app password (see
   cheat sheet).
-- **Config not found**: the server looks for `accounts.toml` next to
-  `pyproject.toml`, or wherever `IMAP_MCP_ACCOUNTS` points. Installed with
-  `uvx` (or any other way than running from a clone), there is no
-  `pyproject.toml` to sit next to, so set `IMAP_MCP_ACCOUNTS` to an absolute
-  path.
+- **Config not found**: the server reads `IMAP_MCP_ACCOUNTS` if it is set;
+  otherwise `accounts.toml` next to `pyproject.toml` when run from a clone,
+  then `~/.config/imap-mcp/accounts.toml`. The error names every path it
+  tried. Set `IMAP_MCP_ACCOUNTS` to an absolute path to skip the guessing.
 
 ## Development
 

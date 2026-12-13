@@ -82,6 +82,11 @@ changes are listed under **Breaking**.
 - On Gmail, the default all-folders search found no archived mail,
   because archived mail lives only in All Mail, which was skipped. When an
   account has a `\All` folder, the search now uses that folder alone. ([#7])
+- Installed with `uvx` or pip, the server looked for `accounts.toml` inside
+  its own install folder, so without `IMAP_MCP_ACCOUNTS` every tool failed
+  with a path in the uv cache. It now falls back to
+  `~/.config/imap-mcp/accounts.toml` (or `$XDG_CONFIG_HOME/imap-mcp/`), expands
+  `~` in `IMAP_MCP_ACCOUNTS`, and a missing config names every path it tried.
 - With `mcp` 2.1 or later, a failed tool call showed the client only "Error
   executing tool X", hiding messages such as a bad id, an unknown or disabled
   account, a bad `since` date, a missing config file or a mail server error.
