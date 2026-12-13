@@ -3,6 +3,7 @@ import os
 import stat
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from imap_mcp import audit, imap, server
 
@@ -102,13 +103,13 @@ def test_failed_calls_are_audited(config, tmp_path, monkeypatch):
     monkeypatch.setattr(imap, "fetch_one", down)
     monkeypatch.setattr(imap, "list_folders", down)
 
-    with pytest.raises(ConnectionRefusedError):
+    with pytest.raises(ToolError, match="ConnectionRefusedError: down"):
         server.get_email("alpha", "7", "INBOX")
-    with pytest.raises(ConnectionRefusedError):
+    with pytest.raises(ToolError, match="ConnectionRefusedError: down"):
         server.list_folders("alpha")
-    with pytest.raises(KeyError):
+    with pytest.raises(ToolError, match="KeyError: unknown account 'nope'"):
         server.list_folders("nope")
-    with pytest.raises(ValueError):
+    with pytest.raises(ToolError, match="ValueError"):
         server.search_emails("invoice", since="July 1st")
 
     lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]

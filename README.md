@@ -251,7 +251,9 @@ Reading it does not mark it read.
 file path, so the client can read it with its own file tools (PDFs, images,
 ...). Disabled unless that variable is set. Attachments larger than
 `IMAP_MCP_ATTACHMENT_MAX_MB` (default 25) are refused and nothing is written. Files land only in that directory, with a
-cleaned name prefixed by account, folder, id and index; nothing is opened or
+cleaned name prefixed by account, folder, id and index, joined with `~` (a
+folder or account name that had to be shortened or cleaned also gets a short
+hash, so two attachments never share a file name); nothing is opened or
 executed.
 
 Dates are ISO (`YYYY-MM-DD`); `since` filters everywhere; `limit` applies per

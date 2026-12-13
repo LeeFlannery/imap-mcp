@@ -8,6 +8,7 @@ imap-tools issues BODY.PEEK and reading a message never sets the \\Seen flag.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import imaplib
 import os
 import re
@@ -48,14 +49,40 @@ _EPOCH = dt.datetime.min.replace(tzinfo=dt.UTC)
 # Characters kept in saved attachment file names; everything else becomes "_".
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._() -]")
 
+# Joins the parts of a saved attachment's file name. It is not a kept
+# character, so it never appears inside a part.
+NAME_SEP = "~"
+
 # UIDs per BODYSTRUCTURE lookup on list/search rows.
 ATTACHMENT_FETCH_CHUNK = 50
+
+# C0 controls, DEL and C1 controls. imap-tools quotes search values but passes
+# CR and LF through, so a line break in a query would end the IMAP command and
+# start a new one, written by whoever wrote the value (for example a prompt
+# injected through an email the client just read). Folder names are already
+# safe (imap-tools sends them as modified UTF-7, which encodes control
+# characters); they are checked too, as a backstop.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def check_text(field: str, value: str | None) -> None:
+    """Reject a caller-supplied string bound for the IMAP server if it holds a
+    control character (line breaks, NUL, tabs and the like)."""
+    if value is None:
+        return
+    found = _CONTROL_CHARS.search(value)
+    if found:
+        raise ValueError(
+            f"{field} must not contain control characters such as line breaks"
+            f" (found {found.group()!r})"
+        )
 
 
 @contextmanager
 def open_box(account: Account, folder: str | None = "INBOX") -> Iterator[MailBox]:
     """Yield a logged-in mailbox with `folder` selected read-only (None selects
     nothing). Raises on failure."""
+    check_text("folder", folder)
     pw = account.password()
     if not pw:
         raise RuntimeError(f"no password for {account.key} (env {account.password_env} unset)")
@@ -187,12 +214,19 @@ def _criteria(query: str | None, since: dt.date | None, unread_only: bool):
     return AND(*parts) if len(parts) > 1 else parts[0]
 
 
+def _charset(crit) -> str:
+    """SEARCH charset: US-ASCII, which every server supports, unless the
+    criteria hold other characters (a query such as "café"), then UTF-8."""
+    return "US-ASCII" if str(crit).isascii() else "UTF-8"
+
+
 def _fetch_folder(
     box: MailBox, account_key: str, folder: str, crit, limit: int, headers_only: bool = False
 ) -> list[dict]:
     box.folder.set(folder, readonly=True)
     msgs = box.fetch(
         crit,
+        charset=_charset(crit),
         limit=limit,
         reverse=True,  # newest first
         mark_seen=False,  # BODY.PEEK -- never touch \Seen
@@ -281,6 +315,8 @@ def fetch_rows(
     those rows. A folder that fails comes back as an error row and the other
     folders still answer.
     """
+    check_text("folder", folder)
+    check_text("query", query)
     crit = _criteria(query, since, unread_only)
     with open_box(account, folder=None) as box:
         if folder is not None:
@@ -320,13 +356,23 @@ def check_uid(uid: str) -> None:
 
 def _fetch_message(account: Account, uid: str, folder: str):
     check_uid(uid)
+    check_text("folder", folder)
     with open_box(account, folder=folder) as box:
         return next(iter(box.fetch(AND(uid=uid), mark_seen=False, bulk=False, limit=1)), None)
 
 
 def _name_part(text: str, max_len: int) -> str:
-    """One piece of a file name: unsafe characters (including / and \\) become _."""
-    return _UNSAFE_NAME_CHARS.sub("_", text)[:max_len]
+    """One piece of a file name: unsafe characters (including / and \\) become _.
+
+    When cleaning or truncating changes the text, a short hash of the original
+    is appended, so two long folder names that share a start (or names like
+    "a/b" and "a_b") never map to the same file name and overwrite each other.
+    """
+    cleaned = _UNSAFE_NAME_CHARS.sub("_", text)
+    if cleaned == text and len(text) <= max_len:
+        return text
+    tag = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return f"{cleaned[: max_len - len(tag) - 1]}-{tag}"
 
 
 def safe_filename(name: str | None, max_len: int = 120) -> str:
@@ -375,10 +421,13 @@ def save_attachment(
         )
     dest_dir = dest_dir.resolve()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    prefix = f"{_name_part(account.key, 40)}-{_name_part(folder, 60)}-{m.uid}-{index}"
+    # "~" is never in a cleaned part, so each part's boundaries are unambiguous:
+    # with "-", folder "INBOX-1" and an attachment named "0-a.pdf" in INBOX
+    # could produce the same name as another message and overwrite it.
+    parts = (_name_part(account.key, 40), _name_part(folder, 60), m.uid, str(index))
     # Not resolved: the name has no separators, and a link at that name must
     # be replaced by os.replace below, not followed.
-    path = dest_dir / f"{prefix}-{safe_filename(att.filename, 80)}"
+    path = dest_dir / NAME_SEP.join((*parts, safe_filename(att.filename, 80)))
     if path.parent != dest_dir:
         raise ValueError("attachment path escapes the attachment directory")
     # Write a temp file and rename it over the target, so an existing link at
