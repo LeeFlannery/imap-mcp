@@ -275,7 +275,7 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 uv run pytest
 ```
 
-100 tests, no network: the IMAP layer is faked. The suite locks in the
+109 tests, no network: the IMAP layer is faked. The suite locks in the
 read-only contract (read-only select and `mark_seen=False` on every fetch),
 per-account and per-folder error isolation, the audit log, and config
 handling.
