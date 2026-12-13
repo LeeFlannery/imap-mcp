@@ -56,6 +56,12 @@ describe pull requests that are still open; update them when each one merges.
 
 ### Fixed
 
+- `save_attachment` no longer lets two folders write to the same file. Folder
+  (and account) names were shortened to 60 (and 40) characters and cleaned of
+  unsafe characters, so two long folders that differ only near the end, or
+  names like `a/b` and `a_b`, produced the same file name and the second save
+  overwrote the first. A name that had to be shortened or cleaned now carries
+  an 8-character hash of the original; plain names like `INBOX` are unchanged.
 - On Gmail, the default all-folders search found no archived mail,
   because archived mail lives only in All Mail, which was skipped. When an
   account has a `\All` folder, the search now uses that folder alone. ([#7])
