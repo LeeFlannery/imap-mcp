@@ -21,9 +21,10 @@ changes are listed under **Breaking**.
   message's text part (32 KB for HTML), found through `BODYSTRUCTURE`. A
   message whose structure can't be read gets an empty snippet.
 - HTML-only mail was returned as raw HTML in `get_email`'s `body` and in
-  snippets. It is now converted to its visible text. Scripts, styles and text
-  hidden with inline styles such as `display:none` are dropped, so text a
-  person can't see no longer reaches the model.
+  snippets. It is now converted to text. Scripts, styles and text hidden with
+  common inline styles such as `display:none` are dropped, so the usual ways
+  to hide text from a person no longer reach the model. This is a filter, not
+  a guarantee: white-on-white or 1px text, for example, still comes through.
 - A mail server that stopped answering hung the tool call, and with it every
   multi-account call and `list_accounts`. Connections now time out after
   `IMAP_MCP_TIMEOUT` seconds (default 30), on connect and on each read.

@@ -250,8 +250,9 @@ Error rows have no attachment fields.
 id from one folder means a different message in another. Plain-text body is
 preferred; HTML-only mail comes back as its visible text, with paragraphs on
 their own lines and link targets in brackets. Scripts, styles and text hidden
-with inline styles (`display:none` and the like) are dropped, so text a
-person can't see doesn't reach the model either. Plus an `attachments` list
+with common inline styles (`display:none` and the like) are dropped. Other
+tricks, such as white-on-white or 1px text, are not detected, so treat the
+body as untrusted input either way. Plus an `attachments` list
 (index, filename, content type, size). Reading it does not mark it read.
 
 **`save_attachment(account, id, index, folder)`** saves one attachment (by its
