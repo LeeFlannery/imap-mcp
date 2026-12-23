@@ -10,7 +10,7 @@ changes are listed under **Breaking**.
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-12-13
+## [0.2.1] - 2026-12-22
 
 ### Fixed
 
