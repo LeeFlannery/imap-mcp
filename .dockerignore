@@ -1,0 +1,9 @@
+# Only what demo/Dockerfile copies.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src
+!demo
+**/__pycache__

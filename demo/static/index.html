@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>imap-mcp demo</title>
+<meta name="description" content="Try a read-only MCP server for email against made-up mailboxes.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<header>
+  <h1>imap-mcp</h1>
+  <p class="lead">An MCP server that lets an AI assistant search and read mail across several accounts, and gives it no way to change anything.</p>
+  <p>Try it here on a made-up mailbox. The mail server is real, the mail is invented, and you pick the tool calls yourself: no AI model is running on this page.</p>
+  <p class="links"><a href="https://github.com/LeeFlannery/imap-mcp">Source on GitHub</a> <a href="#connect">Connect your own client</a></p>
+</header>
+<main>
+  <section aria-labelledby="try-h">
+    <h2 id="try-h">Ask the mailbox</h2>
+    <div id="samples" class="samples"></div>
+    <details id="custom">
+      <summary>Build your own tool call</summary>
+      <form id="form">
+        <label>Tool <select id="tool"></select></label>
+        <p id="tool-help" class="hint"></p>
+        <div id="fields"></div>
+        <button type="submit">Run tool</button>
+      </form>
+    </details>
+    <div id="answer" aria-live="polite" aria-busy="false"></div>
+    <details id="wire" hidden>
+      <summary>MCP messages <span id="timing" class="hint"></span></summary>
+      <div class="wire">
+        <div><h3>Request</h3><pre id="request" tabindex="0"></pre></div>
+        <div><h3>Response</h3><pre id="response" tabindex="0"></pre></div>
+      </div>
+    </details>
+  </section>
+
+  <section aria-labelledby="checks-h">
+    <h2 id="checks-h">Check the promises</h2>
+    <p>These run now, against this server. The first one tries to mark every message read and delete it.</p>
+    <button id="run-checks" type="button">Run the checks</button>
+    <p id="checks-summary" aria-live="polite"></p>
+    <ol id="checks"></ol>
+  </section>
+
+  <section id="connect" aria-labelledby="connect-h">
+    <h2 id="connect-h">Connect your own client</h2>
+    <p>The same server answers at this address over Streamable HTTP. In Claude Code:</p>
+    <pre id="command" tabindex="0"></pre>
+    <p class="hint">You'll be talking to the made-up mailboxes. For your own mail, <a href="https://github.com/LeeFlannery/imap-mcp#quickstart">run imap-mcp on your machine</a>, where your passwords stay.</p>
+  </section>
+</main>
+<footer>
+  <p>Built by <a href="https://leeflannery.com">Lee Flannery</a>. Every person, company and message here is invented.</p>
+</footer>
+</body>
+</html>

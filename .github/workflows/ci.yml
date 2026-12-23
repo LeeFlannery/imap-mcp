@@ -28,6 +28,24 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest
 
+  # Builds the demo's container, with its real mail server, and runs the same
+  # checks the demo page runs.
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f demo/Dockerfile -t imap-mcp-demo .
+      - run: docker run -d --name demo --memory 512m -p 10000:10000 imap-mcp-demo
+      - run: curl -fsS --retry 30 --retry-delay 1 --retry-all-errors localhost:10000/health
+      - name: Run the live checks
+        run: |
+          curl -fsS -X POST localhost:10000/api/checks | tee checks.json
+          jq -e 'length > 0 and all(.passed)' checks.json
+      - if: failure()
+        run: docker logs demo
+
   # Builds the sdist and the wheel the way the release workflow does, so a
   # packaging break (a build-backend update, a missing file) shows up on the
   # pull request instead of at the next tag. The wheel is then installed on

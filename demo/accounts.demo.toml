@@ -1,0 +1,28 @@
+# The demo's mailboxes. The password is made up at every start (see start.sh)
+# and the mail server only listens inside the container.
+
+[[account]]
+key = "personal"
+label = "Personal"
+email = "robin@hale.example"
+host = "localhost"
+port = 10993
+password_env = "DEMO_IMAP_PASSWORD"
+
+[[account]]
+key = "work"
+label = "Work"
+email = "robin@tidewater-maps.example"
+host = "localhost"
+port = 10993
+password_env = "DEMO_IMAP_PASSWORD"
+
+# Nothing listens on this port, on purpose: it shows that one dead mail server
+# doesn't stop the other accounts from answering.
+[[account]]
+key = "old-isp"
+label = "Old ISP (always down)"
+email = "robin@oldisp.example"
+host = "localhost"
+port = 10994
+password_env = "DEMO_IMAP_PASSWORD"

@@ -1,0 +1,19 @@
+# Render Blueprint for the public demo (demo/README.md). imap-mcp itself runs
+# on your own machine and needs none of this.
+services:
+  - type: web
+    name: imap-mcp-demo
+    runtime: docker
+    dockerfilePath: ./demo/Dockerfile
+    dockerContext: .
+    # Keep this line: Render picks a paid plan when it is missing.
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - demo/**
+        - src/**
+        - pyproject.toml
+        - uv.lock
+        - .dockerignore
