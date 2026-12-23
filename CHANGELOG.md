@@ -19,23 +19,25 @@ changes are listed under **Breaking**.
   on an inbox of large PDFs pulled every one of them into memory. Rows now
   start from headers only, and the snippet comes from the first 4 KB of the
   message's text part (32 KB for HTML), found through `BODYSTRUCTURE`. A
-  message whose structure can't be read gets an empty snippet.
+  message whose structure can't be read gets an empty snippet. ([#20])
 - HTML-only mail was returned as raw HTML in `get_email`'s `body` and in
   snippets. It is now converted to text. Scripts, styles and text hidden with
   common inline styles such as `display:none` are dropped, so the usual ways
   to hide text from a person no longer reach the model. This is a filter, not
   a guarantee: white-on-white or 1px text, for example, still comes through.
+  ([#20])
 - A mail server that stopped answering hung the tool call, and with it every
   multi-account call and `list_accounts`. Connections now time out after
   `IMAP_MCP_TIMEOUT` seconds (default 30), on connect and on each read.
+  ([#20])
 - `limit` on `list_emails` and `search_emails` had no bounds, and a negative
   value fetched nearly every message in the folder. It is now kept between 1
   and 200: larger values are capped and smaller ones become 1, without an
-  error.
+  error. ([#20])
 
 ### Added
 
-- `SECURITY.md`: report vulnerabilities privately through GitHub.
+- `SECURITY.md`: report vulnerabilities privately through GitHub. ([#20])
 
 ## [0.2.0] - 2026-12-12
 
@@ -163,5 +165,6 @@ First tagged release.
 [#8]: https://github.com/LeeFlannery/imap-mcp/pull/8
 [#12]: https://github.com/LeeFlannery/imap-mcp/pull/12
 [#16]: https://github.com/LeeFlannery/imap-mcp/pull/16
+[#20]: https://github.com/LeeFlannery/imap-mcp/pull/20
 [@empewoow]: https://github.com/empewoow
 [@kikenandez]: https://github.com/kikenandez
