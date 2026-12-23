@@ -12,6 +12,12 @@ changes are listed under **Breaking**.
 
 ## [0.2.2] - 2026-12-22
 
+### Changed
+
+- `imap-tools` is now required as `>=1.17.2`. Earlier versions took much longer
+  to read a message the more headers it had, so a crafted one could slow a
+  call down. ([#22])
+
 ### Security
 
 - The mail server's TLS certificate and host name are now verified before the
@@ -178,6 +184,7 @@ First tagged release.
 [#12]: https://github.com/LeeFlannery/imap-mcp/pull/12
 [#16]: https://github.com/LeeFlannery/imap-mcp/pull/16
 [#20]: https://github.com/LeeFlannery/imap-mcp/pull/20
+[#22]: https://github.com/LeeFlannery/imap-mcp/pull/22
 [#24]: https://github.com/LeeFlannery/imap-mcp/pull/24
 [@empewoow]: https://github.com/empewoow
 [@kikenandez]: https://github.com/kikenandez
