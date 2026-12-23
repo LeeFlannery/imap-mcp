@@ -12,6 +12,7 @@ import hashlib
 import imaplib
 import os
 import re
+import ssl
 import tempfile
 from collections import defaultdict
 from collections.abc import Iterator
@@ -89,7 +90,9 @@ def open_box(account: Account, folder: str | None = "INBOX") -> Iterator[MailBox
     # Google shows app passwords with spaces for readability; IMAP wants them bare.
     if account.host.endswith("gmail.com"):
         pw = pw.replace(" ", "")
-    box = MailBox(account.host, port=account.port)
+    # Without a context, imaplib checks neither the certificate nor the host
+    # name, and the password would go to whoever answers the connection.
+    box = MailBox(account.host, port=account.port, ssl_context=ssl.create_default_context())
     box.login(account.email, pw, initial_folder=None)
     try:
         if folder is not None:

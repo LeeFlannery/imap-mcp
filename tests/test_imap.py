@@ -1,5 +1,6 @@
 import datetime as dt
 import hashlib
+import ssl
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,11 +41,12 @@ class FakeMailBox:
     folders = [("INBOX", ())]
     failing = set()
 
-    def __init__(self, host, port=993):
+    def __init__(self, host, port=993, ssl_context=None):
         self.client = SimpleNamespace(uid=self.uid_fetch)
         self.uid_calls = []
         self.host = host
         self.port = port
+        self.ssl_context = ssl_context
         self.login_args = None
         self.fetch_kwargs = None
         self.logged_out = False
@@ -130,6 +132,14 @@ def msg_on(uid, day, mid=None):
         date=dt.datetime(2026, 7, day, tzinfo=dt.UTC),
         headers={"message-id": [mid or f"<{uid}@example.com>"]},
     )
+
+
+def test_open_box_verifies_the_server_certificate(config, monkeypatch):
+    """imaplib verifies nothing unless it is given a context that does."""
+    monkeypatch.setenv("ALPHA_PW", "secret")
+    with imap.open_box(accounts.get_account("alpha")) as box:
+        assert box.ssl_context.verify_mode is ssl.CERT_REQUIRED
+        assert box.ssl_context.check_hostname is True
 
 
 def test_open_box_requires_password(config):
