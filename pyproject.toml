@@ -17,7 +17,7 @@ classifiers = [
     "Topic :: Communications :: Email",
 ]
 dependencies = [
-    "imap-tools>=1.16.0",
+    "imap-tools>=1.17.2",
     "mcp[cli]>=2.3.0,<3",
 ]
 
@@ -35,7 +35,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
-    "ruff>=0.17.6",
+    "ruff>=0.17.7",
 ]
 
 [tool.ruff]
