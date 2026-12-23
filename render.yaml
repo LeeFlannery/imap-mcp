@@ -6,8 +6,8 @@ services:
     runtime: docker
     dockerfilePath: ./demo/Dockerfile
     dockerContext: .
-    # Keep this line: Render picks a paid plan when it is missing.
-    plan: free
+    # $7 a month in December 2026. The free plan works too, but sleeps when idle.
+    plan: 0.5c-512mb
     healthCheckPath: /health
     autoDeployTrigger: checksPass
     buildFilter:

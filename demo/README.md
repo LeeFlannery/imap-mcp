@@ -29,10 +29,12 @@ Then open <http://localhost:10000>.
 
 ## Run it on Render
 
-`render.yaml` describes one Docker web service on the free instance, which
-sleeps after 15 idle minutes and takes about a minute to wake. In the Render
-dashboard choose **New > Blueprint** and pick this repository. No secrets are
-needed. For a custom domain, set `DEMO_HOSTS` to its host name; `/mcp` refuses
-other names.
+`render.yaml` describes one Docker web service on the smallest paid instance
+($7 a month in December 2026). To run it at no cost, change `plan` to `free`:
+the service then sleeps after 15 idle minutes and takes about a minute to wake.
+
+In the Render dashboard choose **New > Blueprint** and pick this repository. No
+secrets are needed. For a custom domain, set `DEMO_HOSTS` to its host name;
+`/mcp` refuses other names.
 
 Each visitor is limited to a burst of 30 requests, then one a second.
