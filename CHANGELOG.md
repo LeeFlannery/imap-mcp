@@ -10,6 +10,15 @@ changes are listed under **Breaking**.
 
 ## [Unreleased]
 
+### Security
+
+- The mail server's TLS certificate and host name are now verified before the
+  password is sent. Earlier versions accepted any certificate, so someone able
+  to intercept the connection could read the password and mail. A server with
+  a self-signed or private certificate now shows as
+  `unreachable: SSLCertVerificationError` until you trust it; see
+  Troubleshooting in the README.
+
 ## [0.2.0] - 2026-12-12
 
 ### Breaking

@@ -281,6 +281,13 @@ its owner only (mode 0600 on POSIX). Unset, nothing is written.
 - **`status: "unreachable: MailboxLoginError"`** on Gmail/iCloud/Yahoo: you're
   using the account password; these providers require an app password (see
   cheat sheet).
+- **`status: "unreachable: SSLCertVerificationError"`**: the mail server's
+  certificate is not trusted, has expired, or is for another host name. Check
+  `host` first. For a self-hosted server with its own certificate, set
+  `SSL_CERT_FILE` in the server's environment to a PEM file that holds it (plus
+  the usual public certificates, if you also have accounts elsewhere). If every
+  account fails on macOS with Python from python.org, run its
+  `Install Certificates.command` once.
 - **Config not found**: the server reads `IMAP_MCP_ACCOUNTS` if it is set;
   otherwise `accounts.toml` next to `pyproject.toml` when run from a clone,
   then `~/.config/imap-mcp/accounts.toml`. The error names every path it
