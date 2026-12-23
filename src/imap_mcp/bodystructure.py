@@ -114,11 +114,23 @@ def _as_int(value) -> int:
         return 0
 
 
+class TextPart(NamedTuple):
+    """The body part a list snippet is read from: its IMAP section number ("1", "1.2"), its
+    subtype ("plain" or "html"), transfer encoding and charset."""
+
+    section: str
+    subtype: str
+    encoding: str
+    charset: str
+
+
 class Summary(NamedTuple):
-    """Attachments found in one BODYSTRUCTURE, and whether the list stopped at MAX_ATTACHMENTS."""
+    """Attachments found in one BODYSTRUCTURE, whether the list stopped at MAX_ATTACHMENTS,
+    and the part to read a snippet from (None when the message has no readable text part)."""
 
     attachments: list[dict]
     truncated: bool
+    text: TextPart | None = None
 
 
 class _State:
@@ -181,6 +193,45 @@ def _walk(part, state: _State, depth: int) -> None:
         _walk(part[8], state, depth + 1)
 
 
+def _find_text(part, section: str, depth: int, found: dict[str, TextPart]) -> None:
+    """Record the first inline text/plain and text/html leaf, by IMAP section number.
+    Attached messages and parts with a file name or an attachment disposition are skipped."""
+    if depth > MAX_DEPTH or not isinstance(part, list) or not part or "plain" in found:
+        return
+    if isinstance(part[0], list):  # multipart: children are numbered 1, 2, ... under section
+        for n, child in enumerate(part, 1):
+            if not isinstance(child, list):
+                break
+            _find_text(child, f"{section}.{n}" if section else str(n), depth + 1, found)
+        return
+    if len(part) < 7 or not all(isinstance(x, str) for x in (part[0], part[1])):
+        return
+    if part[0].lower() != "text" or part[1].lower() not in ("plain", "html"):
+        return
+    dtype, dparams = _disposition(part[9] if len(part) > 9 else None)
+    params = _params(part[2])
+    if dtype == "attachment" or "filename" in dparams or "name" in params:
+        return
+    subtype = part[1].lower()
+    encoding = part[5].lower() if isinstance(part[5], str) else "7bit"
+    found.setdefault(
+        subtype,
+        # A single-part message's body is section 1.
+        TextPart(section or "1", subtype, encoding, params.get("charset", "utf-8")),
+    )
+
+
+def text_part(structure) -> TextPart | None:
+    """The part a snippet is read from: the first inline text/plain part, else the first
+    inline text/html part, as get_email prefers plain text. None if there is neither."""
+    found: dict[str, TextPart] = {}
+    try:
+        _find_text(structure, "", 0, found)
+    except (RecursionError, ValueError, TypeError, IndexError):
+        return None
+    return found.get("plain") or found.get("html")
+
+
 def summarize(structure) -> Summary | None:
     """Attachments in a parsed BODYSTRUCTURE: get_email index, file name, content type and
     encoded size in bytes (base64 is about a third bigger than the decoded file).
@@ -196,7 +247,7 @@ def summarize(structure) -> Summary | None:
         _walk(structure, state, 0)
     except (RecursionError, ValueError, TypeError, IndexError):
         return None
-    return Summary(state.found, state.truncated)
+    return Summary(state.found, state.truncated, text_part(structure))
 
 
 def _quote(raw: bytes) -> str:

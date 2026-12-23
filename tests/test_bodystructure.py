@@ -5,9 +5,11 @@ import pytest
 from imap_mcp.bodystructure import (
     MAX_ATTACHMENTS,
     MAX_NAME_CHARS,
+    TextPart,
     attachments_from_fetch,
     parse_sexp,
     summarize,
+    text_part,
 )
 
 
@@ -280,3 +282,60 @@ def test_summarize_distinguishes_unknown_from_none_found():
 def test_garbage_items_are_skipped():
     assert attachments_from_fetch([None, b")", b"garbage", 42]) == {}
     assert attachments_from_fetch(None) == {}
+
+
+# --- The text part a list snippet is read from ---------------------------------------------
+
+LATIN_B64 = '("TEXT" "PLAIN" ("CHARSET" "ISO-8859-1") NIL NIL "BASE64" 120 4 NIL NIL NIL)'
+TEXT_FILE = (
+    '("TEXT" "PLAIN" ("NAME" "notes.txt") NIL NIL "7BIT" 10 1 NIL '
+    '("ATTACHMENT" ("FILENAME" "notes.txt")) NIL NIL)'
+)
+
+
+def tp(structure) -> TextPart | None:
+    return text_part(parse_sexp(structure))
+
+
+def test_single_part_body_is_section_1():
+    assert tp(PLAIN) == TextPart("1", "plain", "7bit", "UTF-8")
+
+
+def test_alternative_prefers_plain_wherever_it_is():
+    assert tp(f'({HTML} {PLAIN} "ALTERNATIVE" NIL NIL NIL)').section == "2"
+    assert tp(f'({PLAIN} {HTML} "ALTERNATIVE" NIL NIL NIL)').section == "1"
+
+
+def test_nested_alternative_inside_mixed():
+    structure = f'(({PLAIN} {HTML} "ALTERNATIVE" NIL NIL NIL) {PDF} "MIXED" NIL NIL NIL)'
+    assert tp(structure) == TextPart("1.1", "plain", "7bit", "UTF-8")
+
+
+def test_html_only_mail_uses_the_html_part():
+    assert tp(f'({HTML} {PDF} "MIXED" NIL NIL NIL)') == TextPart(
+        "1", "html", "quoted-printable", "UTF-8"
+    )
+
+
+def test_encoding_and_charset_come_from_the_part():
+    assert tp(LATIN_B64) == TextPart("1", "plain", "base64", "ISO-8859-1")
+
+
+def test_attached_text_files_and_attached_messages_are_not_the_body():
+    assert tp(f'({TEXT_FILE} {HTML} "MIXED" NIL NIL NIL)').section == "2"
+    message = (
+        f'("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 500 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) '
+        f"{PLAIN} 10 NIL NIL NIL NIL)"
+    )
+    assert tp(f'({PDF} {message} "MIXED" NIL NIL NIL)') is None
+
+
+def test_no_text_part_or_malformed_structure_is_none():
+    assert tp(f'({PDF} {PDF} "MIXED" NIL NIL NIL)') is None
+    assert text_part(None) is None
+    assert text_part(["x"]) is None
+
+
+def test_summary_carries_the_text_part():
+    summary = summarize(parse_sexp(f'({PLAIN} {PDF} "MIXED" NIL NIL NIL)'))
+    assert summary.text == TextPart("1", "plain", "7bit", "UTF-8")
