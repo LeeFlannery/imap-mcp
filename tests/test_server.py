@@ -312,3 +312,21 @@ def test_server_version_matches_pyproject():
 
     pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
     assert mcp.version == pyproject["project"]["version"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "used"), [(-1, 1), (0, 1), (1, 1), (25, 25), (200, 200), (201, 200), (10**9, 200)]
+)
+@pytest.mark.parametrize("tool", ["list_emails", "search_emails"])
+def test_limit_is_clamped_to_1_through_200(config, monkeypatch, tool, asked, used):
+    # A negative limit used to fetch nearly every message in the folder.
+    seen = []
+
+    def fetch_rows(account, **kwargs):
+        seen.append(kwargs["limit"])
+        return []
+
+    monkeypatch.setattr(imap, "fetch_rows", fetch_rows)
+    args = {"query": "x"} if tool == "search_emails" else {}
+    getattr(server, tool)(account="alpha", limit=asked, **args)
+    assert seen == [used]

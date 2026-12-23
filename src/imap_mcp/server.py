@@ -20,6 +20,11 @@ from . import audit, imap
 
 DEFAULT_ATTACHMENT_MAX_MB = 25
 
+# Rows per account a list or search may return. A larger limit is capped and a
+# limit below 1 becomes 1, quietly: a negative limit used to fetch almost every
+# message in the folder, and a huge one every message.
+MAX_LIMIT = 200
+
 # The version lives only in pyproject.toml; read it from the installed package.
 mcp = MCPServer("imap-mcp", version=version("imap-mcp"))
 
@@ -57,6 +62,10 @@ def _audited[T](tool: str, args: dict, call: Callable[[], T]) -> T:
             raise
     audit.record(tool, args, result)
     return result
+
+
+def _clamp_limit(limit: int) -> int:
+    return min(max(int(limit), 1), MAX_LIMIT)
 
 
 def _parse_since(since: str | None) -> dt.date | None:
@@ -131,13 +140,15 @@ def list_emails(
     folder: folder name (see list_folders), default INBOX.
     since: ISO date (YYYY-MM-DD) lower bound, optional.
     unread_only: only unseen messages.
-    limit: max rows (per account when merging).
+    limit: max rows (per account when merging), 1 to 200; larger values are capped.
 
     Rows include has_attachments (true/false, or null when unknown) and
     attachments [{index, filename, content_type, encoded_size}]; pass index to
     save_attachment with the row's id and folder. attachments_truncated is true
     when more than 20 were found.
     """
+
+    limit = _clamp_limit(limit)
 
     def run() -> list[dict]:
         imap.check_text("folder", folder)
@@ -173,13 +184,15 @@ def search_emails(
     account: omit to search ALL enabled accounts.
     folder: folder name (see list_folders). Omit to search ALL folders.
     since: ISO date (YYYY-MM-DD) lower bound, optional.
-    limit: max rows (per account when merging).
+    limit: max rows (per account when merging), 1 to 200; larger values are capped.
 
     Rows include has_attachments (true/false, or null when unknown) and
     attachments [{index, filename, content_type, encoded_size}]; pass index to
     save_attachment with the row's id and folder. attachments_truncated is true
     when more than 20 were found.
     """
+
+    limit = _clamp_limit(limit)
 
     def run() -> list[dict]:
         # Checked once up front, so a bad value fails the call instead of
