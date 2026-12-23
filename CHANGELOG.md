@@ -10,6 +10,8 @@ changes are listed under **Breaking**.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-22
+
 ### Security
 
 - The mail server's TLS certificate and host name are now verified before the
@@ -17,7 +19,7 @@ changes are listed under **Breaking**.
   to intercept the connection could read the password and mail. A server with
   a self-signed or private certificate now shows as
   `unreachable: SSLCertVerificationError` until you trust it; see
-  Troubleshooting in the README.
+  Troubleshooting in the README. ([#24])
 
 ## [0.2.1] - 2026-12-22
 
@@ -163,7 +165,8 @@ First tagged release.
 - Messages fetched with `BODY.PEEK`, so reading never marks mail as read.
 - Offline test suite, ruff, and CI on Python 3.12 and 3.13.
 
-[Unreleased]: https://github.com/LeeFlannery/imap-mcp/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/LeeFlannery/imap-mcp/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/LeeFlannery/imap-mcp/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/LeeFlannery/imap-mcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/LeeFlannery/imap-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/LeeFlannery/imap-mcp/releases/tag/v0.1.0
@@ -175,5 +178,6 @@ First tagged release.
 [#12]: https://github.com/LeeFlannery/imap-mcp/pull/12
 [#16]: https://github.com/LeeFlannery/imap-mcp/pull/16
 [#20]: https://github.com/LeeFlannery/imap-mcp/pull/20
+[#24]: https://github.com/LeeFlannery/imap-mcp/pull/24
 [@empewoow]: https://github.com/empewoow
 [@kikenandez]: https://github.com/kikenandez

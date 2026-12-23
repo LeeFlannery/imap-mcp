@@ -155,7 +155,7 @@ No clone needed. [uvx](https://docs.astral.sh/uv/guides/tools/) installs a
 tagged release into a cached, throwaway environment and runs it:
 
 ```sh
-uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.1 imap-mcp
+uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.2 imap-mcp
 ```
 
 Run this way, the server has no project folder to find `accounts.toml` in,
@@ -168,7 +168,7 @@ Pinned in Claude Code:
 
 ```sh
 claude mcp add --env IMAP_MCP_ACCOUNTS=/Users/you/.config/imap-mcp/accounts.toml \
-  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.1 imap-mcp
+  imap -- uvx --from git+https://github.com/LeeFlannery/imap-mcp@v0.2.2 imap-mcp
 ```
 
 Or in any client's JSON config:
@@ -178,7 +178,7 @@ Or in any client's JSON config:
   "mcpServers": {
     "imap": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.2.1", "imap-mcp"],
+      "args": ["--from", "git+https://github.com/LeeFlannery/imap-mcp@v0.2.2", "imap-mcp"],
       "env": {"IMAP_MCP_ACCOUNTS": "/Users/you/.config/imap-mcp/accounts.toml"}
     }
   }
